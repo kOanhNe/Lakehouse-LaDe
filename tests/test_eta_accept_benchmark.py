@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -5,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scripts.experiments import diagnose_interval_drift as diagnosis
 from scripts.experiments import run_eta_accept_benchmark as benchmark
 from eta.dataset import (
     QUEUE_HISTORY_VARIANT, TARGET, build_accept_time_features, build_eta_samples, build_protocol_b_samples,
@@ -285,3 +287,58 @@ def test_interval_report_scores_only_registered_development_orders(write_lade_cs
     assert predicted.order_id.is_unique
     assert set(predicted.order_id) == set(samples.loc[samples.split.eq("validation"), "order_id"])
     assert predicted.late_risk.all() and candidate.flagged_n == len(predicted)
+
+
+def test_interval_diagnosis_restores_labels_only_in_the_counterfactual(tmp_path, monkeypatch):
+    def orders_at(prefix, when, durations, batch_size):
+        accepted = datetime.fromisoformat(when)
+        return [
+            {"order_id": f"{prefix}-{index}", "query_ts": accepted, "batch_size": batch_size,
+             "accept_hour": accepted.hour, "candidate_region_id": 10, TARGET: duration,
+             "delivery_ts": accepted + timedelta(minutes=duration)}
+            for index, duration in enumerate(durations)
+        ]
+
+    samples = pd.DataFrame(
+        orders_at("fit", "2022-06-01 08:00", [20], 1)
+        + orders_at("tune", "2022-06-02 08:00", [20], 1)
+        + orders_at("tune-late", "2022-06-02 23:00", [60], 1)
+        + orders_at("single", "2022-06-03 08:00", range(30, 39), 1)
+        + orders_at("paired", "2022-06-03 08:00", [30] * 9, 2)
+        + orders_at("unavailable", "2022-06-03 23:00", [60, 100], 1)
+        + orders_at("score-single", "2022-06-04 08:00", [37, 38] * 3, 1)
+        + orders_at("score-paired", "2022-06-04 08:00", [29, 31] * 3, 2)
+    )
+    start = pd.Timestamp("2022-06-02")
+    cutoff = pd.Timestamp("2022-06-04")
+    fit = samples.loc[samples.query_ts.lt(start)]
+    validation = samples.loc[samples.query_ts.ge(start) & samples.delivery_ts.lt(cutoff)]
+    scored = samples.loc[samples.query_ts.ge(cutoff)]
+    orders = samples.set_index("order_id")
+    monkeypatch.setattr(diagnosis, "load_benchmark_samples", lambda _: ({}, orders, samples))
+    monkeypatch.setattr(diagnosis, "attach_observed_context", lambda rows, _: rows)
+    monkeypatch.setattr(diagnosis, "rolling_origin_rows", lambda *_: iter([(fit, validation, scored)]))
+
+    def fit_quantiles(train, early_stopping, features, seed):
+        assert train.order_id.tolist() == ["fit-0"]
+        assert early_stopping.order_id.tolist() == ["tune-0"]
+        assert "batch_size" not in features and seed == 42
+        return [SimpleNamespace(predict=lambda rows, value=value: np.full(len(rows), value))
+                for value in (20., 25., 30.)]
+
+    monkeypatch.setattr(diagnosis, "fit_interval_quantiles", fit_quantiles)
+    output = tmp_path / "diagnostics.csv"
+    diagnosis.run(tmp_path / "source.csv", output)
+    report = pd.read_csv(output, dtype={"group": str})
+
+    late = report.loc[report.experiment.eq("late_calibration_labels")].iloc[0]
+    assert (late.conformal_eligible_n, late.conformal_available_n, late.conformal_late_n) == (20, 18, 2)
+    assert late.conformal_late_pct == 10.
+    assert (late.baseline_interval_offset_min, late.alternative_interval_offset_min, late.score_interval_q80_min) == (6., 7., 8.)
+    assert (late.baseline_interval_coverage_pct, late.alternative_interval_coverage_pct) == (50., 75.)
+
+    batches = report.loc[report.experiment.eq("mondrian_batch")].set_index("group")
+    single = batches.loc["1"]
+    assert single.n == batches.loc["2-3", "n"] == 6
+    assert (single.baseline_interval_coverage_pct, single.alternative_interval_coverage_pct) == (0., 50.)
+    assert (single.baseline_median_width_min, single.alternative_median_width_min) == (22., 24.)

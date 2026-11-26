@@ -315,6 +315,11 @@ def interval_metrics(scored: pd.DataFrame, bootstrap: dict | None = None) -> dic
     return result
 
 
+def fit_interval_quantiles(train: pd.DataFrame, early_stopping: pd.DataFrame, features: list[str], seed: int):
+    return [fit_accept_eta(train, early_stopping, features, seed, objective="quantile",
+                           params={"alpha": alpha, "metric": "quantile"}) for alpha in QUANTILE_LEVELS]
+
+
 def run_interval_benchmark(source: Path, output: Path, seeds: list[int] | None = None, *,
                            predictions_output: Path | None = None, deadline_minutes: float | None = None) -> None:
     """Evaluate quantiles on the registered rolling windows with a dedicated conformal split."""
@@ -355,8 +360,7 @@ def run_interval_benchmark(source: Path, output: Path, seeds: list[int] | None =
             if seed is None:
                 quantiles = region_hour_quantiles(train, evaluation)
             else:
-                models = [fit_accept_eta(train, early_stopping, features, seed, objective="quantile",
-                                         params={"alpha": alpha, "metric": "quantile"}) for alpha in QUANTILE_LEVELS]
+                models = fit_interval_quantiles(train, early_stopping, features, seed)
                 quantiles = np.column_stack([model.predict(evaluation) for model in models])
                 diagnostics.update({f"{name}_best_iteration": model.estimator.best_iteration_
                                     for name, model in zip(("p10", "p50", "p90"), models)})

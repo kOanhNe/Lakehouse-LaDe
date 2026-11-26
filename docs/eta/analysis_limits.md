@@ -220,6 +220,23 @@ dựng sau khi thấy toàn bộ đơn cùng shipper và phút nhận trong CSV.
 dự đoán từng đơn, hiệu chỉnh theo nhóm cần cỡ lô có sẵn tại lúc dự đoán.
 [Conformal có điều kiện theo nhóm](https://proceedings.mlr.press/v25/vovk12/vovk12.pdf)
 
+### Tái lập đối chứng nhãn muộn và Mondrian
+
+~~~powershell
+python -m scripts.experiments.diagnose_interval_drift
+~~~
+
+Lệnh kiểm tra SHA-256 của `data/delivery_yt.csv`, rồi fit lại ba phân vị
+với seed 42 trên đúng các cửa sổ phát triển. CSV có ba dòng
+`late_calibration_labels` theo cửa sổ và ba dòng `mondrian_batch` theo cỡ
+lô. Mỗi dòng ghi chỉ số trước và sau đối chứng. `baseline_*` dùng nhãn
+đã có và hiệu chỉnh chung. Trong đối chứng nhãn muộn, `alternative_*` thêm
+nhãn vào nửa conformal. Trong đối chứng Mondrian, chỉ nhãn đã có ở mỗi
+nhóm lô được dùng để tính ngưỡng riêng. Hạng 80% của điểm trên tập chấm
+(`score_interval_q80_min`) chỉ là số đối soát. Các trung vị theo lô tính
+trên toàn bộ đơn chấm thuộc nhóm qua ba cửa sổ.
+[Script tái lập](../../scripts/experiments/diagnose_interval_drift.py) · [CSV đối chứng](../../reports/eta/eta_accept_interval_diagnostics.csv)
+
 Kết quả phù hợp để demo độ bất định và quy tắc gắn cờ theo hạn giao.
 Đánh giá khả năng hứa hạn giao với khách cần một holdout
 theo thời gian và dữ liệu vận hành độc lập. [Giới hạn của holdout Yantai](#6-giới-hạn-của-bản-hàng-chờ-và-lịch-sử)
