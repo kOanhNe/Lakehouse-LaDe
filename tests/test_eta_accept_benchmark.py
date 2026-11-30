@@ -321,7 +321,7 @@ def test_single_order_features_match_batch_without_future_events(write_lade_csv,
         observed_order_features(candidate, events)
 
 
-def test_interval_model_round_trips_and_predicts_one_unlabelled_order(write_lade_csv, tmp_path):
+def test_interval_model_round_trips_and_predicts_one_unlabelled_order(write_lade_csv, tmp_path, monkeypatch):
     rows = [
         {"order_id": f"{courier}-{day:%m%d}", "courier_id": courier, "lat": 37.3 + courier / 1000,
          "accept_time": f"{day:%m-%d} 08:00:00",
@@ -352,6 +352,11 @@ def test_interval_model_round_trips_and_predicts_one_unlabelled_order(write_lade
     new_order = {key: value for key, value in candidate.items() if not key.startswith("accept_gps_")}
     empty_history = predict_order(restored, dict(new_order, order_id="new"), pd.DataFrame())
     assert 0 <= empty_history["lower_80_minutes"] <= empty_history["p50_minutes"] <= empty_history["upper_80_minutes"]
+
+    def unexpected_features(*_args):
+        pytest.fail("Orders before the model cutoff must be rejected before reading history")
+
+    monkeypatch.setattr(eta_intervals, "observed_order_features", unexpected_features)
     with pytest.raises(ValueError, match="on or after"):
         predict_order(restored, dict(candidate, accept_ts=restored.available_from - pd.Timedelta(minutes=1)), history)
 

@@ -303,12 +303,15 @@ baseline LR/GBT của Notebook 04 huấn luyện bằng Spark ML trên tập ri�
   `accept_gps_lng` nếu có. GPS ghi sau lúc nhận được xem là thiếu.
 - **Mô hình** được nạp bằng `AcceptEtaIntervalModel.load(path)`. Gọi
   `predict_order(model, order, history, deadline_minutes=360)` với giờ nhận
-  từ mốc `available_from` lưu trong tệp. Kết quả có P10/P50/P90, cận khoảng
+  từ mốc `available_from` lưu trong tệp. Giờ nhận sớm hơn mốc này bị từ chối
+  trước khi dựng đặc trưng. Kết quả có P10/P50/P90, cận khoảng
   80%, hạn P90 đã hiệu chỉnh và cờ `late_risk`. Mọi giá trị thời lượng tính
   bằng phút từ lúc nhận.
 
 Notebook 06 tái hiện một đơn Yantai bằng cách tách đơn khỏi DataFrame lịch sử
 và chỉ chuyển các trường tại lúc nhận vào hàm. Giờ giao thật được dùng sau
-đó để minh họa sai số. Hàm dùng lại bộ dựng đặc trưng của benchmark và dựng
-lại lịch sử từ DataFrame mỗi lần gọi. Demo xác minh phép tính và định dạng
-lưu mô hình trên dữ liệu lịch sử. [Ví dụ đầy đủ](../../notebooks/06_eta_accept.ipynb)
+đó để minh họa sai số. Hàm dựng lại đặc trưng từ toàn bộ DataFrame lịch sử
+mỗi lần gọi, phù hợp cho bản minh họa. Phục vụ vận hành cần kho đặc trưng hoặc
+bộ nhớ đệm trạng thái theo shipper, cùng lịch sử AOI và vùng–giờ cập nhật đúng
+thời điểm. Hạn 360 phút dùng để minh họa trên cửa sổ phát triển. Đánh giá cam
+kết với khách cần một giai đoạn vận hành độc lập. [Ví dụ đầy đủ](../../notebooks/06_eta_accept.ipynb)

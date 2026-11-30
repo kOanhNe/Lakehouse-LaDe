@@ -214,3 +214,39 @@ def test_serving_aggregates_known_orders(local_spark, steps):
     assert (overview.total_orders, overview.avg_delivery_minutes, overview.late_rate) == (2, 50.0, 0.5)
     assert serving["agg_region_error"].first().mae_gbt == 10.0
     assert steps._metrics(pred, "delivery_minutes", "pred_gbt") == (1, 10.0, 10.0, None)
+
+
+def test_interval_model_is_saved_only_after_mysql_metrics(local_spark, steps, tmp_path, monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    from eta import intervals
+    from eta.dataset import TARGET
+
+    evaluation = pd.DataFrame({
+        "query_ts": [pd.Timestamp("2022-09-13 08:00")], TARGET: [30.0],
+        "batch_size": [1], "accept_hour": [8.0], "candidate_region_id": [10],
+    })
+
+    class TestModel:
+        available_from = pd.Timestamp("2022-09-13")
+
+        def predict(self, _orders, *, deadline_minutes):
+            return intervals.EtaIntervalCalibration(0., 0.).predict(
+                np.array([[20., 30., 40.]]), deadline_minutes=deadline_minutes,
+            )
+
+        def save(self, path):
+            path.write_text("{}", encoding="utf-8")
+
+    def fail_write(_frame, table, *, run_id):
+        assert (table, run_id) == ("eta_interval_metrics", "failed-run")
+        raise RuntimeError("interval metrics unavailable")
+
+    monkeypatch.setenv("ETA_INTERVAL_MODEL_DIR", str(tmp_path))
+    monkeypatch.setattr(intervals, "fit_accept_intervals", lambda *args, **kwargs: (TestModel(), evaluation))
+    monkeypatch.setattr(steps, "write_mysql", fail_write)
+
+    with pytest.raises(RuntimeError, match="interval metrics unavailable"):
+        steps.publish_eta_intervals(local_spark, evaluation, evaluation, 42, "failed-run", 360.)
+    assert not list(tmp_path.iterdir())

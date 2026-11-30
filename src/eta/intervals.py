@@ -148,9 +148,10 @@ def fit_accept_intervals(samples: pd.DataFrame, orders: pd.DataFrame, *,
 def predict_order(model: AcceptEtaIntervalModel, order: Mapping, history: pd.DataFrame,
                   *, deadline_minutes: float = 360.0) -> dict:
     """Predict one unlabelled order at acceptance using parsed order events as history."""
-    inputs = observed_order_features(order, history)
-    if pd.Timestamp(order["accept_ts"]) < model.available_from:
+    accept_ts = pd.Timestamp(order.get("accept_ts"))
+    if pd.notna(accept_ts) and accept_ts.tzinfo is None and accept_ts < model.available_from:
         raise ValueError(f"Model requires an acceptance time on or after {model.available_from}")
+    inputs = observed_order_features(order, history)
     prediction = model.predict(inputs, deadline_minutes=deadline_minutes).iloc[0].to_dict()
     return {"order_id": str(order["order_id"]), "deadline_minutes": deadline_minutes, **prediction}
 
