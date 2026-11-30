@@ -120,8 +120,9 @@ with st.sidebar:
     st.write("**Đơn vị:** phút, km")
     st.caption("Dashboard không thay thế kiểm định dữ liệu và không dùng để chọn model trên test.")
 
-tab_overview, tab_ops, tab_paper, tab_protocol_b, tab_spark, tab_data = st.tabs([
-    "📊 Tổng quan", "🛵 Shipper & khu vực", "🎯 Protocol P", "Protocol B", "Spark LR/GBT", "🔎 Chất lượng & lineage"
+tab_overview, tab_ops, tab_paper, tab_protocol_b, tab_intervals, tab_spark, tab_data = st.tabs([
+    "📊 Tổng quan", "🛵 Shipper & khu vực", "🎯 Protocol P", "Protocol B", "Khoảng ETA",
+    "Spark LR/GBT", "🔎 Chất lượng & lineage",
 ])
 
 
@@ -244,6 +245,42 @@ with tab_protocol_b:
         else:
             st.caption("rolling_validation là cửa sổ validation cuối. calibration là điểm trên tập hiệu chỉnh.")
         st.dataframe(safe[[name for name in columns if name in safe]], width="stretch", hide_index=True)
+
+with tab_intervals:
+    intervals = tables.get("eta_interval_metrics")
+    summary_rows = intervals.loc[intervals.scope.eq("window")] if intervals is not None and "scope" in intervals else None
+    if summary_rows is None or summary_rows.empty:
+        st.info("Lần chạy này chưa công bố khoảng ETA. Bật tùy chọn --eta-intervals để chấm trên cửa sổ phát triển.")
+    else:
+        summary = summary_rows.iloc[0]
+        st.caption(f"Protocol B · Cửa sổ phát triển [{summary.score_start}, {summary.score_end_exclusive}) "
+                   f"· {summary.n:,} đơn · seed {summary.seed}")
+        a, b, c = st.columns(3)
+        a.metric("Độ phủ khoảng 80%", f"{summary.interval_coverage_pct:.1f}%")
+        b.metric("Độ rộng trung vị", fmt_minutes(summary.median_width_min))
+        c.metric("Đúng hạn theo P90", f"{summary.promise_coverage_pct:.1f}%")
+        batches = intervals.loc[intervals.scope.eq("batch_size")]
+        if not batches.empty:
+            coverage = px.bar(
+                batches, x="group_label", y="interval_coverage_pct", hover_data=["n", "median_width_min"],
+                category_orders={"group_label": ["1", "2-3", "4+"]}, range_y=[0, 100],
+                title="Độ phủ theo số đơn cùng shipper và thời điểm nhận",
+                labels={"group_label": "Số đơn", "interval_coverage_pct": "Độ phủ (%)",
+                        "n": "Số mẫu", "median_width_min": "Độ rộng trung vị (phút)"},
+            )
+            coverage.add_hline(y=80, line_dash="dash", annotation_text="Mục tiêu 80%")
+            chart(coverage)
+            st.caption("Cỡ lô là lát phân tích sau khi có toàn bộ sự kiện cùng thời điểm.")
+        st.write(f"Hạn minh họa {summary.deadline_minutes:g} phút · gắn cờ {summary.late_risk_flag_rate_pct:.1f}% "
+                 f"· trễ thực tế {summary.deadline_late_base_pct:.1f}%.")
+        if pd.notna(summary.late_risk_precision_pct):
+            st.write(f"Trong nhóm gắn cờ, {summary.late_risk_precision_pct:.1f}% đơn trễ thực tế.")
+        st.caption("Độ phủ đo trên dữ liệu Yantai lịch sử. Cờ đánh dấu khi hạn P90 đã hiệu chỉnh vượt hạn minh họa.")
+        columns = [
+            "scope", "group_label", "n", "interval_coverage_pct", "median_width_min", "promise_coverage_pct",
+            "pinball_p10_minutes", "pinball_p50_minutes", "pinball_p90_minutes", "p50_mean_error_min",
+        ]
+        st.dataframe(intervals[columns].round(2), width="stretch", hide_index=True)
 
 with tab_spark:
     st.subheader("Spark LR/GBT · Baseline thời lượng giao hàng")

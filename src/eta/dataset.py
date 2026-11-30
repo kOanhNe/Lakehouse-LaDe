@@ -6,6 +6,7 @@ của bài báo LaDe (truy vấn lúc giao xong, nhãn 1-120 phút) nằm ở pa
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -203,6 +204,45 @@ def attach_observed_context(samples: pd.DataFrame, events: pd.DataFrame) -> pd.D
     )
 
 
+def observed_order_features(order: Mapping, history: pd.DataFrame) -> pd.DataFrame:
+    """Build the registered accept-time features from a candidate and parsed event history."""
+    schema = load_schema()
+    candidate_columns = role_columns("candidate", schema)
+    gps_columns = {"accept_gps_ts", "accept_gps_lng", "accept_gps_lat"}
+    missing = set(candidate_columns) - gps_columns - order.keys()
+    unknown = order.keys() - set(candidate_columns)
+    if missing or unknown:
+        raise ValueError(f"Invalid order columns. Missing {sorted(missing)}; unexpected {sorted(unknown)}")
+    if pd.isna(order["order_id"]) or not str(order["order_id"]).strip():
+        raise ValueError("Expected a nonempty order_id")
+
+    candidate = dict(order, order_id=str(order["order_id"]))
+    for name in ("accept_ts", "accept_gps_ts"):
+        timestamp = pd.Timestamp(order.get(name, pd.NaT))
+        if (name == "accept_ts" and pd.isna(timestamp)) or timestamp.tzinfo is not None:
+            raise ValueError(f"{name} must use the dataset's local time without a timezone offset")
+        candidate[name] = timestamp
+    for name in ("courier_id", "aoi_id", "aoi_type", "region_id", "lat", "lng", "accept_gps_lat", "accept_gps_lng"):
+        candidate[name] = pd.to_numeric(candidate.get(name, np.nan))
+    if pd.isna(candidate["courier_id"]):
+        raise ValueError("Expected a courier_id")
+
+    columns = list(dict.fromkeys([*candidate_columns, *role_columns("completed", schema)]))
+    candidate.update(delivery_ts=pd.NaT, delivery_gps_lat=np.nan, delivery_gps_lng=np.nan)
+    events = pd.DataFrame([candidate], columns=columns)
+    if not history.empty:
+        if history.order_id.astype(str).eq(candidate["order_id"]).any():
+            raise ValueError("The candidate order_id is already in the history")
+        earlier = history.loc[history.accept_ts.lt(candidate["accept_ts"]), columns].copy()
+        later_delivery = earlier.delivery_ts.ge(candidate["accept_ts"])
+        earlier.loc[later_delivery, "delivery_ts"] = pd.NaT
+        earlier.loc[later_delivery, ["delivery_gps_lat", "delivery_gps_lng"]] = np.nan
+        if not earlier.empty:
+            events = pd.concat([earlier, events], ignore_index=True)
+
+    return build_observed_accept_features(events).loc[[candidate["order_id"]], ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]]
+
+
 def labels_available_before(samples: pd.DataFrame, orders: pd.DataFrame, cutoff: pd.Timestamp) -> pd.DataFrame:
     """Select rows whose delivery label was observable before the fit cutoff."""
     return samples.loc[samples.order_id.map(orders.delivery_ts).lt(cutoff)]
@@ -250,6 +290,16 @@ def split_interval_calibration(calibration: pd.DataFrame, orders: pd.DataFrame):
     if early_stopping.empty:
         raise ValueError(f"No early-stopping labels available before {conformal_start.date()}")
     return early_stopping, calibration.loc[days.ge(conformal_start)]
+
+
+def accept_slice_indices(scored: pd.DataFrame) -> dict:
+    slices = {
+        "batch_size": pd.cut(scored.batch_size, [0, 1, 3, np.inf], labels=["1", "2-3", "4+"]),
+        "accept_hour_4h": scored.accept_hour.floordiv(4).mul(4).astype(int),
+        "region": scored.candidate_region_id,
+        "duration": np.where(scored[TARGET] <= 1440, "<=1440", ">1440"),
+    }
+    return {scope: scored.groupby(labels, observed=True, sort=True).indices for scope, labels in slices.items()}
 
 
 def flow_evaluation_rows(samples: pd.DataFrame, orders: pd.DataFrame):

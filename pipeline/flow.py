@@ -50,8 +50,8 @@ def t_gold(_upstream, train_end, late_threshold_min, run_id):
 
 
 @task(name="4b. Gold: ETA tại lúc nhận đơn", retries=1, retry_delay_seconds=30)
-def t_eta_safe(_upstream, run_id):
-    out = steps.build_eta_safe(steps.get_spark(), run_id=run_id)
+def t_eta_safe(_upstream, run_id, interval_deadline_minutes):
+    out = steps.build_eta_safe(steps.get_spark(), run_id=run_id, interval_deadline_minutes=interval_deadline_minutes)
     get_run_logger().info(out)
     return out
 
@@ -71,7 +71,8 @@ def t_serve(_upstream, run_id):
 
 
 @flow(name="delivery-lakehouse-pipeline", log_prints=True)
-def delivery_pipeline(train_end: str = "2022-10-01", late_threshold_min: float | None = None):
+def delivery_pipeline(train_end: str = "2022-10-01", late_threshold_min: float | None = None,
+                      interval_deadline_minutes: float | None = None):
     with track_run(steps.get_spark(), steps._jdbc(), flow_run.id) as run:
         get_run_logger().info("Pipeline run_id=%s", run.run_id)
         run.stage("bronze")
@@ -83,7 +84,7 @@ def delivery_pipeline(train_end: str = "2022-10-01", late_threshold_min: float |
         run.stage("star_dimensions")
         star = t_star_dims(dim)
         run.stage("eta_safe")
-        eta_safe = t_eta_safe(dim, run.run_id)
+        eta_safe = t_eta_safe(dim, run.run_id, interval_deadline_minutes)
         run.stage("eta_paper")
         eta_paper = t_eta_paper(dim, run.run_id)
         run.stage("fact_and_baseline")
@@ -101,10 +102,14 @@ if __name__ == "__main__":
     ap.add_argument("--train-end", default="2022-10-01")
     ap.add_argument("--late-threshold", type=float, default=None,
                     help="ngưỡng 'trễ' tính bằng phút; bỏ trống = p90 của tập train")
+    ap.add_argument("--eta-intervals", type=float, nargs="?", const=360.0, metavar="PHÚT",
+                    help="huấn luyện khoảng ETA Protocol B và dùng hạn minh họa (mặc định 360 phút khi bật)")
     a = ap.parse_args()
     if a.serve:
         delivery_pipeline.serve(name="delivery-scheduled", cron=a.cron,
                                 parameters={"train_end": a.train_end,
-                                            "late_threshold_min": a.late_threshold})
+                                            "late_threshold_min": a.late_threshold,
+                                            "interval_deadline_minutes": a.eta_intervals})
     else:
-        delivery_pipeline(train_end=a.train_end, late_threshold_min=a.late_threshold)
+        delivery_pipeline(train_end=a.train_end, late_threshold_min=a.late_threshold,
+                          interval_deadline_minutes=a.eta_intervals)

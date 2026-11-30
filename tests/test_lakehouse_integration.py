@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 import os
+from pathlib import Path
 from urllib.request import urlopen
 from uuid import uuid4
 
@@ -76,7 +77,8 @@ def isolated_warehouse(integration_spark, monkeypatch):
 
 def delivery_rows():
     rows = []
-    for n in range(16):
+    earlier_days = 7  # Leave enough deliveries on separate conformal days.
+    for n in range(-earlier_days, 16):
         day = date(2022, 9, 23) + timedelta(days=n)
         day_prefix = day.strftime("%m-%d")
         region = 10 if n < 4 or n >= 10 else 20
@@ -91,13 +93,14 @@ def delivery_rows():
                 "delivery_time": f"{day_prefix} 09:{i * 8 + n % 3:02}:00",
                 "ds": day.strftime("%m%d"),
             })
-    rows[7 * 6]["delivery_time"] = "10-01 00:00:00"
-    rows[8 * 6].update(delivery_time="10-02 10:30:00", accept_gps_time="10-01 08:01:00")
+    rows[(earlier_days + 7) * 6]["delivery_time"] = "10-01 00:00:00"
+    rows[(earlier_days + 8) * 6].update(delivery_time="10-02 10:30:00", accept_gps_time="10-01 08:01:00")
     rows.append({**rows[0], "order_id": "zero", "delivery_time": rows[0]["accept_time"]})
     return rows
 
 
 def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_path, write_lade_csv, monkeypatch):
+    from eta.intervals import AcceptEtaIntervalModel
     from pipeline import flow
     from dashboard.serving import TABLES, load_snapshot
 
@@ -106,6 +109,7 @@ def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_pa
     rows = delivery_rows()
     path = write_lade_csv(tmp_path / "orders.csv", rows)
     monkeypatch.setenv("SOURCE_PATH", path.as_uri())
+    monkeypatch.setenv("ETA_INTERVAL_MODEL_DIR", str(tmp_path / "models"))
     monkeypatch.setattr(flow, "t_serve", flow.t_serve.with_options(retries=0))
 
     def validate(result):
@@ -126,7 +130,22 @@ def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_pa
         assert (state["status"], state["run_id"]) == ("COMPLETED", result["run_id"])
         status, run, tables = load_snapshot(latest_run, lambda table: read(table).toPandas())
         assert status == "COMPLETED" and run == state
-        assert set(tables) == set(TABLES)
+        interval_result = result["eta_safe"]["intervals"]
+        if interval_result is not None:
+            assert set(tables) == {*TABLES, "eta_interval_metrics"}
+            metrics = tables["eta_interval_metrics"]
+            summary = metrics.loc[metrics.scope.eq("window")].iloc[0]
+            assert set(metrics.run_id) == {result["run_id"]}
+            assert summary.n == interval_result["scored_orders"]
+            assert summary.deadline_minutes == 360.
+            assert summary.pinball_p50_minutes >= 0.
+            assert metrics.loc[metrics.scope.eq("batch_size"), "n"].sum() == summary.n
+            artifact_path = Path(interval_result["model_path"])
+            assert artifact_path.name == f"{result['run_id']}.json"
+            model = AcceptEtaIntervalModel.load(artifact_path)
+            assert model.available_from.date().isoformat() == summary.score_start
+        else:
+            assert set(tables) == set(TABLES)
         assert tables["agg_overview"].total_orders.iloc[0] == fact.count()
         assert set(tables["eta_paper_metrics"].run_id) == {result["run_id"]}
         eta_metrics = tables["eta_safe_metrics"]
@@ -144,7 +163,7 @@ def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_pa
         assert set(spark_metrics.loc[spark_metrics.cohort.eq(steps.SPARK_TEST_SHORT), "n"]) == {47}
         return [r.asDict() for r in fact.select("order_id", "courier_sk", "region_sk", "aoi_sk").orderBy("order_id").collect()]
 
-    first = flow.delivery_pipeline()
+    first = flow.delivery_pipeline(interval_deadline_minutes=360.)
     keys = validate(first)
     write = steps.write_mysql
     with monkeypatch.context() as faults:
@@ -166,6 +185,7 @@ def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_pa
     recovered = flow.delivery_pipeline()
     assert recovered["run_id"] not in {first["run_id"], failed["run_id"]}
     assert validate(recovered) == keys
+    assert read("eta_interval_metrics").first().pipeline_run_id == first["run_id"]
 
 
 def test_mysql_lock_loss_is_visible_and_next_attempt_recovers(isolated_warehouse):

@@ -217,6 +217,10 @@ def build_observed_accept_features(events: pd.DataFrame) -> pd.DataFrame:
         candidates, completed, "courier_id", "gap_min", days=7,
     )
     features["accept_to_stop_km"] = acceptance_distance(candidates)
+    candidate_columns = {"lat": "candidate_lat", "lng": "candidate_lng",
+                         "aoi_type": "candidate_aoi_type", "region_id": "candidate_region_id"}
+    features = features.join(candidates.loc[:, list(candidate_columns)].rename(columns=candidate_columns))
+    features["accept_hour"] = candidates.hour + candidates.accept_ts.dt.minute / 60
     batches = features.accept_to_stop_km.groupby([candidates.courier_id, candidates.accept_ts], sort=False)
     features["batch_size"] = batches.transform("size")
     features["batch_distance_rank"] = batches.rank(method="min")

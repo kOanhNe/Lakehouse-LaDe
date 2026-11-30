@@ -1,6 +1,6 @@
 # Notebook từ dữ liệu gốc đến ETA
 
-**Để giải thích một dự đoán**, mở notebook 06. Notebook đọc file Yantai, kiểm tra checksum, cho thấy số đơn sau từng bước và lần theo các lá cây LightGBM để đối chiếu với `predict()`. Khi chạy ngoài Docker, dùng kernel từ môi trường đã cài repo với `pip install -e .`. [Đối chiếu tính tay](06_eta_accept.ipynb)
+**Để giải thích một dự đoán**, mở notebook 06. Notebook đọc file Yantai, kiểm tra checksum, đếm đơn qua từng bước và lần theo lá cây LightGBM để đối chiếu với `predict()`. Phần khoảng ETA lưu và nạp lại mô hình, truyền thông tin của một đơn tại lúc nhận rồi tính tay cận 80% và cờ trễ. Khi chạy ngoài Docker, dùng kernel từ môi trường đã cài repo với `pip install -e .`. [Đối chiếu tính tay](06_eta_accept.ipynb)
 
 ## File đầu vào và thứ tự xem
 

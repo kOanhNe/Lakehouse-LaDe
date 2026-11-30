@@ -8,14 +8,17 @@ import pytest
 
 from scripts.experiments import diagnose_interval_drift as diagnosis
 from scripts.experiments import run_eta_accept_benchmark as benchmark
+from eta import intervals as eta_intervals
+from eta import model as eta_model
 from eta.dataset import (
     QUEUE_HISTORY_VARIANT, TARGET, build_accept_time_features, build_eta_samples, build_protocol_b_samples,
-    read_lade_csv, rolling_origin_rows, split_interval_calibration, validation_rows,
+    observed_order_features, read_lade_csv, rolling_origin_rows, split_interval_calibration, validation_rows,
 )
-from eta.features import build_observed_accept_features
-from eta.intervals import EtaIntervalCalibration, QUANTILE_LEVELS
+from eta.features import build_observed_accept_features, role_columns
+from eta.intervals import (
+    AcceptEtaIntervalModel, EtaIntervalCalibration, QUANTILE_LEVELS, fit_accept_intervals, predict_order,
+)
 from eta.metrics import accept_eta_metrics, paired_cluster_bootstrap
-from eta import model as eta_model
 
 
 def test_accept_time_features_use_observed_aoi_and_gps(write_lade_csv, tmp_path):
@@ -213,12 +216,14 @@ def test_conformal_ranks_crossings_and_deadline_flag():
     assert metrics["deadline_late_base_pct"] == metrics["late_risk_flag_rate_pct"] == 50.
     assert metrics["late_risk_precision_pct"] == metrics["late_risk_recall_pct"] == 100.
     assert metrics["late_risk_lift"] == 2.
+    assert metrics["p50_mean_error_min"] == -17.
     no_flags = benchmark.interval_metrics(scored.assign(late_risk=False))
     assert no_flags["late_risk_recall_pct"] == 0.
     assert no_flags["late_risk_precision_pct"] is None and no_flags["late_risk_lift"] is None
-    no_late = benchmark.interval_metrics(scored.assign(**{TARGET: [30., 20.]}))
+    no_late = benchmark.interval_metrics(scored.assign(**{TARGET: [10., 20.]}))
     assert no_late["late_risk_precision_pct"] == 0.
     assert no_late["late_risk_recall_pct"] is None and no_late["late_risk_lift"] is None
+    assert [no_late[f"pinball_p{level}_minutes"] for level in (10, 50, 90)] == pytest.approx([5.5, 8.5, 8.65])
 
     shrink = EtaIntervalCalibration.fit(np.full(9, 25.), quantiles)
     tight = shrink.predict(np.array([[29., 30., 31.]]))
@@ -274,7 +279,7 @@ def test_interval_report_scores_only_registered_development_orders(write_lade_cs
         return SimpleNamespace(estimator=SimpleNamespace(best_iteration_=10),
                                predict=lambda frame: np.full(len(frame), 50. + 20. * level))
 
-    monkeypatch.setattr(benchmark, "fit_accept_eta", fit)
+    monkeypatch.setattr(eta_intervals, "fit_accept_eta", fit)
     output, per_order = tmp_path / "intervals.csv", tmp_path / "per-order.csv"
     benchmark.run_interval_benchmark(source, output, seeds=[43], predictions_output=per_order, deadline_minutes=55.)
 
@@ -287,6 +292,68 @@ def test_interval_report_scores_only_registered_development_orders(write_lade_cs
     assert predicted.order_id.is_unique
     assert set(predicted.order_id) == set(samples.loc[samples.split.eq("validation"), "order_id"])
     assert predicted.late_risk.all() and candidate.flagged_n == len(predicted)
+
+
+def test_single_order_features_match_batch_without_future_events(write_lade_csv, tmp_path):
+    rows = [
+        {"order_id": "completed", "accept_time": "06-04 07:00:00", "delivery_time": "06-04 07:40:00"},
+        {"order_id": "pending", "accept_time": "06-04 07:30:00", "delivery_time": "06-04 08:15:00"},
+        {"order_id": "tied-completion", "accept_time": "06-04 07:45:00", "delivery_time": "06-04 08:00:00"},
+        {"order_id": "candidate"},
+        {"order_id": "tied-acceptance"},
+        {"order_id": "future", "accept_time": "06-04 08:15:00", "delivery_time": "06-04 08:20:00"},
+    ]
+    events = read_lade_csv(write_lade_csv(tmp_path / "orders.csv", rows))
+    candidate = events.loc[events.order_id.eq("candidate"), role_columns("candidate")].iloc[0].to_dict()
+    history = events.loc[events.order_id.ne("candidate")].copy()
+    batch = build_observed_accept_features(events)
+    online = observed_order_features(candidate, history)
+    assert online.iloc[0].pending_order_count == 2
+    assert online.iloc[0].courier_avg_min == 40.
+    pd.testing.assert_frame_equal(online, batch.loc[["candidate"], online.columns])
+
+    visible = history.loc[history.accept_ts.lt(candidate["accept_ts"])].copy()
+    visible.loc[visible.delivery_ts.ge(candidate["accept_ts"]), "delivery_ts"] = pd.NaT
+    pd.testing.assert_frame_equal(online, observed_order_features(candidate, visible))
+    with pytest.raises(ValueError, match="unexpected.*delivery_ts"):
+        observed_order_features(dict(candidate, delivery_ts=pd.Timestamp("2022-06-04 09:00")), visible)
+    with pytest.raises(ValueError, match="already in the history"):
+        observed_order_features(candidate, events)
+
+
+def test_interval_model_round_trips_and_predicts_one_unlabelled_order(write_lade_csv, tmp_path):
+    rows = [
+        {"order_id": f"{courier}-{day:%m%d}", "courier_id": courier, "lat": 37.3 + courier / 1000,
+         "accept_time": f"{day:%m-%d} 08:00:00",
+         "delivery_time": f"{day:%m-%d} 09:{day.day + courier:02}:00", "ds": day.strftime("%m%d")}
+        for day in pd.date_range("2022-05-01", periods=60)
+        for courier in range(1, 5)
+    ]
+    events = read_lade_csv(write_lade_csv(tmp_path / "orders.csv", rows))
+    orders = events.set_index("order_id")
+    config = {"max_queries_per_courier_day": 12, "query_seed": 42}
+    samples = build_protocol_b_samples(events, config, observed=True)
+    fitted, score = fit_accept_intervals(samples, orders, seed=43)
+    path = tmp_path / "models" / "fit.json"
+    fitted.save(path)
+    restored = AcceptEtaIntervalModel.load(path)
+    assert restored.seed == 43 and restored.available_from == score.query_ts.min().normalize()
+    pd.testing.assert_series_equal(fitted.medians, restored.medians)
+    assert restored.calibration == fitted.calibration
+    pd.testing.assert_frame_equal(fitted.predict(score), restored.predict(score))
+
+    row = score.iloc[[0]]
+    order_id = row.order_id.iloc[0]
+    candidate = events.loc[events.order_id.eq(order_id), role_columns("candidate")].iloc[0].to_dict()
+    history = events.loc[events.order_id.ne(order_id)]
+    result = predict_order(restored, candidate, history, deadline_minutes=60.)
+    for name, value in fitted.predict(row, deadline_minutes=60.).iloc[0].items():
+        assert result[name] == value
+    new_order = {key: value for key, value in candidate.items() if not key.startswith("accept_gps_")}
+    empty_history = predict_order(restored, dict(new_order, order_id="new"), pd.DataFrame())
+    assert 0 <= empty_history["lower_80_minutes"] <= empty_history["p50_minutes"] <= empty_history["upper_80_minutes"]
+    with pytest.raises(ValueError, match="on or after"):
+        predict_order(restored, dict(candidate, accept_ts=restored.available_from - pd.Timedelta(minutes=1)), history)
 
 
 def test_interval_diagnosis_restores_labels_only_in_the_counterfactual(tmp_path, monkeypatch):

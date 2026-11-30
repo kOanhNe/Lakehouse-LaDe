@@ -15,11 +15,13 @@ from lakehouse import PROJECT_ROOT as ROOT
 
 from eta.dataset import (
     OBSERVED_ACCEPT_VARIANTS, QUEUE_HISTORY_VARIANT, REGISTERED_ACCEPT_VARIANTS as VARIANTS, TARGET,
-    attach_observed_context, build_protocol_b_samples, labels_available_before,
+    accept_slice_indices, attach_observed_context, build_protocol_b_samples, labels_available_before,
     load_accept_prereg, read_lade_csv, rolling_origin_rows, split_interval_calibration, validation_rows,
 )
-from eta.intervals import EtaIntervalCalibration, QUANTILE_COLUMNS, QUANTILE_LEVELS
-from eta.metrics import accept_eta_metrics, cluster_mean_bootstrap, paired_cluster_bootstrap
+from eta.intervals import (
+    EtaIntervalCalibration, QUANTILE_COLUMNS, QUANTILE_LEVELS, fit_interval_quantiles, interval_metrics,
+)
+from eta.metrics import accept_eta_metrics, paired_cluster_bootstrap
 from eta.model import fit_accept_eta, spark_accept_eta_predictions
 from eta.splits import time_boundaries
 
@@ -172,17 +174,8 @@ def run_holdout(source: Path, output: Path) -> None:
 def rolling_metrics(actual, predicted) -> dict:
     metrics = accept_eta_metrics(actual, predicted)
     metrics.pop("rmse")
+    metrics["mean_error_min"] = float(np.mean(predicted - actual))
     return metrics
-
-
-def accept_slice_indices(scored: pd.DataFrame) -> dict:
-    slices = {
-        "batch_size": pd.cut(scored.batch_size, [0, 1, 3, np.inf], labels=["1", "2-3", "4+"]),
-        "accept_hour_4h": scored.accept_hour.floordiv(4).mul(4).astype(int),
-        "region": scored.candidate_region_id,
-        "duration": np.where(scored[TARGET] <= 1440, "<=1440", ">1440"),
-    }
-    return {scope: scored.groupby(labels, observed=True, sort=True).indices for scope, labels in slices.items()}
 
 
 def run_rolling_origin(source: Path, output: Path, seeds: list[int] | None = None, *, spark=None) -> None:
@@ -267,57 +260,6 @@ def run_rolling_origin(source: Path, output: Path, seeds: list[int] | None = Non
                 })
 
     write_report(results, output)
-
-
-def deadline_risk_metrics(scored: pd.DataFrame) -> dict:
-    late_at_deadline = scored[TARGET].gt(scored.deadline_minutes)
-    flagged = int(scored.late_risk.sum())
-    late = int(late_at_deadline.sum())
-    flagged_and_late = int((scored.late_risk & late_at_deadline).sum())
-    base_rate = 100 * late / len(scored)
-    precision = 100 * flagged_and_late / flagged if flagged else None
-    return {
-        "deadline_minutes": scored.deadline_minutes.iloc[0], "flagged_n": flagged,
-        "observed_late_n": late, "flagged_and_late_n": flagged_and_late,
-        "deadline_late_base_pct": base_rate, "late_risk_flag_rate_pct": 100 * flagged / len(scored),
-        "late_risk_precision_pct": precision,
-        "late_risk_recall_pct": 100 * flagged_and_late / late if late else None,
-        "late_risk_lift": precision / base_rate if precision is not None and base_rate else None,
-    }
-
-
-def interval_metrics(scored: pd.DataFrame, bootstrap: dict | None = None) -> dict:
-    actual = scored[TARGET]
-    width = scored.upper_80_minutes - scored.lower_80_minutes
-    covered = actual.between(scored.lower_80_minutes, scored.upper_80_minutes)
-    on_time = actual.le(scored.promise_p90_minutes)
-    result = {
-        "n": len(scored), "nominal_interval_pct": 80, "nominal_promise_pct": 90,
-        "raw_interval_coverage_pct": 100 * actual.between(scored.p10_minutes, scored.p90_minutes).mean(),
-        "interval_coverage_pct": 100 * covered.mean(),
-        "mean_width_min": width.mean(), "median_width_min": width.median(),
-        "median_upper_80_min": scored.upper_80_minutes.median(),
-        "promise_coverage_pct": 100 * on_time.mean(), "late_after_promise_pct": 100 * (~on_time).mean(),
-        "mean_promise_min": scored.promise_p90_minutes.mean(),
-        "median_promise_min": scored.promise_p90_minutes.median(),
-        "mean_promise_delta_vs_region_hour_min": scored.promise_delta_vs_region_hour_min.mean(),
-    }
-    if "late_risk" in scored:
-        result.update(deadline_risk_metrics(scored))
-    if bootstrap is not None:
-        groups = scored.courier_id.astype(str) + "|" + scored.courier_day
-        if groups.nunique() >= 2:
-            for name, success in (("interval", covered), ("promise", on_time)):
-                ci = cluster_mean_bootstrap(100 * success, groups, n_boot=bootstrap["n_resamples"],
-                                            seed=bootstrap["seed"])
-                result.update({f"{name}_ci95_low_pct": ci["ci95_low"], f"{name}_ci95_high_pct": ci["ci95_high"]})
-            result.update(clusters=groups.nunique(), n_boot=bootstrap["n_resamples"], bootstrap_seed=bootstrap["seed"])
-    return result
-
-
-def fit_interval_quantiles(train: pd.DataFrame, early_stopping: pd.DataFrame, features: list[str], seed: int):
-    return [fit_accept_eta(train, early_stopping, features, seed, objective="quantile",
-                           params={"alpha": alpha, "metric": "quantile"}) for alpha in QUANTILE_LEVELS]
 
 
 def run_interval_benchmark(source: Path, output: Path, seeds: list[int] | None = None, *,

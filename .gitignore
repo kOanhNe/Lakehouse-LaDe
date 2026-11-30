@@ -20,4 +20,5 @@ docker/jars/aws-java-sdk-bundle-*.jar
 .DS_Store
 session_*.txt
 /reports/**/eta_predictions*.csv
+/reports/eta/models/
 /reports/data/row_quality.csv.gz

@@ -125,6 +125,16 @@ hủy đơn, nên đơn đã nhận có thể còn trong hàng chờ khi thiếu
 lệ. Đo độ phủ phân vị và thử nghiệm dự báo có dấu thời gian lúc nhận là
 các phép đánh giá riêng. [Chi tiết mẫu và kết quả](training_data_lineage.md#35-so-sánh-rolling-origin-trên-cùng-mã-đơn)
 
+Ở seed 42, trên 24.647 đơn phát triển, sai lệch trung bình của mô hình
+dự đoán điểm (dự đoán trừ thực tế) là **−25,90 phút** với MAE **103,71 phút**.
+Hàm mất mát L1 tối ưu median có điều kiện. Sai lệch trung bình âm cho biết
+mức dự đoán thấp trên tập này. Chạy lại phép đo bằng lệnh sau và đọc
+`mean_error_min` của hàng `pooled` cho `protocol_b_queue_history`.
+
+~~~powershell
+python -m scripts.experiments.run_eta_accept_benchmark --rolling-origin --seed 42 --output debug-logs/eta-benchmark/point-seed42.csv
+~~~
+
 ## 7. Khoảng ETA lúc nhận đơn
 
 Thí nghiệm dùng `data/delivery_yt.csv` đã kiểm tra SHA-256 theo `prereg.yaml`,
@@ -167,6 +177,16 @@ Kết quả dưới đây dùng seed 42 và LightGBM 4.7.0. Khoảng tin cậy 9
 | --- | ---: | ---: | ---: | ---: |
 | LightGBM | 90,59% | 9,41% | 454,68 | 391,88 |
 | Vùng–giờ | 90,60% | 9,40% | 518,04 | 485,80 |
+
+Pinball loss dùng ba phân vị đã sắp thứ tự và chặn dưới ở 0, trước khi
+áp dụng conformal. Với phân vị `q` và sai số `e = thực tế - dự đoán`,
+mỗi đơn đóng góp `max(q × e, (q - 1) × e)`. Bảng dùng trung bình theo đơn,
+đơn vị phút.
+
+| Mô hình | P10 | P50 | P90 | Sai lệch trung bình P50 (phút) |
+| --- | ---: | ---: | ---: | ---: |
+| LightGBM | 18,52 | 52,44 | 35,17 | −26,52 |
+| Vùng–giờ | 24,18 | 73,96 | 46,79 | −51,91 |
 
 LightGBM thu hẹp độ rộng trung vị **34,7%** ở mức phủ gộp gần nhau.
 Với tỷ lệ đúng hạn P90 xấp xỉ bằng nhau, hạn hứa ngắn hơn **93,92 phút
@@ -246,7 +266,12 @@ python -m scripts.experiments.run_eta_accept_benchmark --intervals --seeds 42 43
 ~~~
 
 CSV tổng hợp ghi số dòng và mốc thời gian mỗi giai đoạn, độ phủ trước và
-sau hiệu chỉnh, độ rộng trung bình và trung vị, cùng hạn hứa P90. Khi có
+sau hiệu chỉnh, độ rộng, hạn P90, ba pinball loss và sai lệch trung bình P50. Khi có
 `--deadline-minutes`, CSV ghi các chỉ số của cờ theo hạn đã nhập. CSV theo
 đơn sinh từ `--predictions-output` để so tay lại dự đoán và nhãn.
 [Kết quả từng cửa sổ, lô, vùng, khung giờ và lát thời lượng](../../reports/eta/eta_accept_intervals_rolling.csv) · [Notebook tính tay](../../notebooks/06_eta_accept.ipynb)
+
+Khi bật `--eta-intervals 360` trong Prefect, tab **Khoảng ETA** hiển thị
+cửa sổ phát triển cuối của chính lần chạy đã hoàn tất. Biểu đồ hiển thị độ
+phủ theo cỡ lô, với số đơn và độ rộng trung vị khi rê chuột. Bảng CSV ở trên
+tổng hợp cả ba cửa sổ. [Cách chạy Prefect](../../pipeline/README.md#tuỳ-chọn)

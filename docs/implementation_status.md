@@ -30,8 +30,9 @@ serving ghi xong và đọc lại thành công. Khi một bước hết lượt 
 `INTERRUPTED`. Lần chạy kế tiếp ghi trạng thái gián đoạn vào nhật ký.
 
 Dashboard kiểm tra trạng thái trước và sau khi đọc các bảng. Biểu đồ chỉ xuất hiện
-khi lần mới nhất đã hoàn tất và mọi dòng trong các bảng dashboard cùng mang mã
-lần chạy đó. Nếu thất bại, đọc log theo ID Prefect và chạy lại toàn bộ flow.
+khi lần mới nhất đã hoàn tất và mọi dòng trong các bảng bắt buộc cùng mang mã
+lần chạy đó. Tab Khoảng ETA dùng bảng tùy chọn `eta_interval_metrics` có cùng
+mã lần chạy. Nếu thất bại, đọc log theo ID Prefect và chạy lại toàn bộ flow.
 
 Các bảng vẫn ghi đè riêng lẻ. Truy vấn trực tiếp Delta, MySQL hoặc Metabase có thể
 đọc dữ liệu ghi dở. Các notebook chạy riêng cần tránh thời gian Prefect đang ghi
@@ -53,6 +54,8 @@ khớp với giá trị từ toàn bộ file. Phép tính trực tiếp trên 40
 Bộ integration cần Spark/Delta, MinIO, MySQL và API Prefect. Nó chạy flow với
 CSV mẫu và namespace riêng, tạo lỗi sau khi một bảng serving đã được ghi, xác
 nhận lần lỗi bị ẩn và chạy lại để đối chiếu grain, khóa và mã xuất dữ liệu.
+Lượt đầu bật khoảng ETA để kiểm tra tệp mô hình và bảng MySQL. Lượt phục hồi
+dùng cấu hình mặc định để kiểm tra tab Khoảng ETA bỏ qua bảng thuộc lượt cũ.
 Một kiểm thử khác dùng kết nối MySQL thật để kiểm tra tranh chấp khóa, nhận biết
 mất kết nối và ghi nhận lần chạy bị gián đoạn.
 
@@ -60,10 +63,12 @@ Kết quả kiểm thử của bản ETA lúc nhận được ghi dưới đây.
 
 | Kiểm tra | Kết quả |
 |---|---|
-| Unit trong container Jupyter, `pytest -m "not integration" -q` | 44 đạt, gồm 7 kiểm thử Spark. |
-| Notebook 06 với CSV Yantai | Bảy giá trị tính tay khớp bảng mẫu. Tổng lá cây khớp `predict()`. Điểm của cửa sổ cuối khớp benchmark theo seed. |
+| Unit trên Windows, Python 3.12 | 45 đạt. Bỏ qua 7 kiểm thử cần Spark. |
+| Unit trong container Jupyter, `pytest -m "not integration" -q` | 52 đạt, gồm 7 kiểm thử Spark. |
+| Notebook 06 với CSV Yantai | Tính tay và tổng lá cây khớp dự đoán điểm. Đơn 1818091 cho cùng kết quả khi dự đoán theo lô và khi nạp mô hình để dự đoán riêng. Cận 80%, hạn P90 và cờ trễ khớp phép tính tay. |
+| Tab Khoảng ETA trong Streamlit | Hiện chỉ số và biểu đồ cỡ lô khi có bảng khoảng ETA. Hiện thông báo khi snapshot thiếu bảng tùy chọn. |
 | Bước ETA với Spark/Delta | Ghi và đọc được dự đoán, metric validation và mã lần chạy từ Delta cục bộ. Hàm ghi MySQL dùng bộ thay thế để kiểm tra bảng và dòng nhận được. |
-| Integration với Prefect, MinIO và MySQL | 2 đạt trong bộ dịch vụ riêng. Flow trên CSV mẫu qua lượt đầu, lỗi ghi serving được chèn và lượt chạy lại. Kiểm thử khóa MySQL cũng đạt. |
+| Integration với Prefect, MinIO và MySQL | 2 đạt trong bộ dịch vụ riêng. Lượt đầu ghi metric khoảng ETA và lưu mô hình. Sau lượt chèn lỗi ghi serving, lượt phục hồi hoàn tất và dashboard bỏ qua bảng khoảng ETA cũ. Kiểm thử khóa MySQL cũng đạt. |
 | Đối soát nguồn Yantai bằng Spark | SHA-256 khớp. 206.062 khóa có nhãn hợp lệ ghép được với đặc trưng Bronze. Ngày cắt 01/10/2022 cho 169.412 nhãn fit và 36.625 đơn thuộc tập chấm. Khi che 25 nhãn xuất hiện muộn, hai đặc trưng `courier_completed_*` trùng trên cả 169.736 truy vấn Bronze trước ngày cắt. |
 | Cấu hình và nguồn notebook | Compose, `config/schema.yaml` và các cell định nghĩa hợp lệ. |
 
@@ -94,14 +99,8 @@ trình bày lát ≤24 giờ riêng. Holdout trong báo cáo lịch sử thuộc
 B + AOI + GPS. Bản hàng chờ hiện có điểm trên các cửa sổ phát triển.
 [Nguồn mẫu và kết quả](eta/training_data_lineage.md#35-so-sánh-rolling-origin-trên-cùng-mã-đơn)
 
-Thí nghiệm `--intervals` của Protocol B xuất P10/P50/P90, khoảng 80% và hạn
-hứa P90 đã hiệu chỉnh trên ba cửa sổ phát triển. Notebook 06 đối chiếu một
-đơn với CSV nguồn. Báo cáo và dự đoán theo đơn của lượt chạy lại seed 42
-khớp với lượt nhiều seed. [Kết quả và cách chạy](eta/analysis_limits.md#7-khoảng-eta-lúc-nhận-đơn)
-
-| Môi trường kiểm thử unit | Kết quả |
-| --- | --- |
-| Windows `.venv` Python 3.12 trên máy phát triển, thiếu PySpark | `pytest -m "not integration" -q` có 41 đạt và 7 test Spark được bỏ qua. |
-| Môi trường rà soát có PySpark và JVM, commit `2350ea5` | Người rà soát ghi nhận 48 đạt, gồm 7 test Spark. |
-
-Hai kiểm thử integration nằm ngoài phạm vi của hai lượt unit này.
+Benchmark `--intervals` đo P10/P50/P90, khoảng 80% và hạn P90 đã hiệu chỉnh trên
+ba cửa sổ phát triển, kèm pinball loss và độ phủ theo lát. Prefect có tùy chọn
+`--eta-intervals` để công bố metric trên cửa sổ cuối và lưu mô hình theo mã lần
+chạy. Notebook 06 nạp lại mô hình và đối chiếu một đơn chỉ từ dữ liệu lúc nhận.
+[Kết quả và cách chạy](eta/analysis_limits.md#7-khoảng-eta-lúc-nhận-đơn)

@@ -272,6 +272,7 @@ Pipeline lưu dự đoán và metric theo các nhánh sau.
 | --- | --- | --- |
 | Kết quả Protocol P | Delta `eta_paper_gold`, `eta_paper_metrics_gold` · MySQL `eta_paper_metrics` | Delta giữ dự đoán từng cặp test của seed đầu. Metric test gồm median, SPEED và LightGBM theo seed. Dashboard đọc metric MySQL. |
 | Kết quả Protocol B | Delta `eta_safe_gold`, `eta_safe_metrics_gold` · MySQL `eta_safe_metrics` | Delta giữ mã đơn và dự đoán validation của seed đầu. Metric có mã biến thể, seed, phạm vi và mốc cửa sổ chấm. Flow công bố cửa sổ cuối của rolling-origin. |
+| Khoảng ETA Protocol B khi bật `--eta-intervals` | MySQL `eta_interval_metrics` · `reports/eta/models/<run_id>.json` | Bảng tổng hợp độ phủ, độ rộng, pinball loss và cờ theo hạn trên cửa sổ phát triển cuối. JSON lưu ba mô hình LightGBM, thứ tự đặc trưng, median tập fit và hai hệ số conformal. |
 | Kết quả Spark LR/GBT | Delta `eta_predictions_gold` · MySQL `ml_metrics`, `ml_feature_importance` | Delta giữ dự đoán từng đơn test cho LR, GBT, median và mean. MySQL dùng metric test và độ quan trọng feature của GBT để hiển thị. |
 | Tổng hợp vận hành | MySQL `agg_*` và các bảng `dim_*` | Tổng đơn, thời lượng và tỷ lệ trễ lấy từ toàn bộ fact. Số liệu sai số GBT theo shipper/khu vực lấy từ dự đoán test. |
 | Mẫu dự đoán và thông tin lần chạy | MySQL `eta_prediction_sample`, `pipeline_run_info` | Mẫu tối đa 3.000 đơn lấy từ dự đoán Spark trên test để vẽ biểu đồ. `pipeline_run_info` ghi ngày cắt, kích thước tập Spark và ngưỡng tính trễ. |
@@ -283,3 +284,31 @@ CSV để đo độ nhạy ngoại tuyến của Protocol P. `check_courier_avg_
 cùng CSV để kiểm tra đặc trưng lịch sử shipper của baseline Spark. Prefect gọi
 các bước huấn luyện ở mục 3.
 [Serving MySQL](../../notebooks/05_serving.ipynb) · [Kiểm tra snapshot của dashboard](../../dashboard/serving.py) · [Các phép đo audit](leak_measurement.md)
+
+### Dữ liệu để dự đoán một đơn
+
+Trong Prefect, Spark đọc Bronze và chuyển bảng sang pandas ở task ETA lúc nhận.
+Bộ dựng mẫu và LightGBM chạy trên driver, với 206.431 dòng Bronze khi đầu vào là
+CSV Yantai đã đăng ký. Ba mô hình phân vị dùng chung mẫu và bộ đặc trưng
+`protocol_b_queue_history`. Ngày dừng sớm và ngày conformal tách riêng. Bước
+baseline LR/GBT của Notebook 04 huấn luyện bằng Spark ML trên tập riêng.
+
+- **Lịch sử** là DataFrame sự kiện từ `read_lade_csv("data/delivery_yt.csv")` trong
+  demo. Giữ các đơn đã nhận và các lần giao được ghi nhận trước giờ nhận của
+  đơn cần dự đoán. Đơn đã nhận nhưng chưa giao vẫn góp vào hàng chờ.
+- **Đơn mới** gồm `order_id` chưa có trong lịch sử, `courier_id`, `region_id`,
+  `aoi_id`, `aoi_type`, `lat`, `lng` của đích và `accept_ts` dạng
+  `YYYY-MM-DD HH:MM:SS` theo giờ địa phương Yantai. GPS nhận đơn gồm
+  `accept_gps_ts`, `accept_gps_lat`,
+  `accept_gps_lng` nếu có. GPS ghi sau lúc nhận được xem là thiếu.
+- **Mô hình** được nạp bằng `AcceptEtaIntervalModel.load(path)`. Gọi
+  `predict_order(model, order, history, deadline_minutes=360)` với giờ nhận
+  từ mốc `available_from` lưu trong tệp. Kết quả có P10/P50/P90, cận khoảng
+  80%, hạn P90 đã hiệu chỉnh và cờ `late_risk`. Mọi giá trị thời lượng tính
+  bằng phút từ lúc nhận.
+
+Notebook 06 tái hiện một đơn Yantai bằng cách tách đơn khỏi DataFrame lịch sử
+và chỉ chuyển các trường tại lúc nhận vào hàm. Giờ giao thật được dùng sau
+đó để minh họa sai số. Hàm dùng lại bộ dựng đặc trưng của benchmark và dựng
+lại lịch sử từ DataFrame mỗi lần gọi. Demo xác minh phép tính và định dạng
+lưu mô hình trên dữ liệu lịch sử. [Ví dụ đầy đủ](../../notebooks/06_eta_accept.ipynb)

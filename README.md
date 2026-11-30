@@ -146,7 +146,7 @@ Trong benchmark seed 42, Spark GBT và LightGBM cùng dùng bộ đặc trưng h
 
 Cách biến CSV Yantai thành các bảng và tập huấn luyện của từng nhánh nằm trong tài liệu nguồn dữ liệu. [Nguồn dữ liệu huấn luyện](docs/eta/training_data_lineage.md)
 
-Benchmark Protocol B có chế độ `--intervals` để đo độ phủ, độ rộng khoảng 80% và tỷ lệ trễ theo hạn P90. Ví dụ trong Notebook 06 đối chiếu một đơn từ CSV Yantai và gắn cờ nguy cơ trễ theo thời hạn được cung cấp. [Cách chạy và giới hạn](docs/eta/analysis_limits.md#7-khoảng-eta-lúc-nhận-đơn)
+Benchmark Protocol B có chế độ `--intervals` để đo pinball loss, độ phủ, độ rộng khoảng 80% và tỷ lệ giao đúng hạn P90. Notebook 06 lưu và nạp lại ba mô hình LightGBM để dự đoán một đơn chỉ từ thông tin lúc nhận và lịch sử quan sát được. [Cách chạy và giới hạn](docs/eta/analysis_limits.md#7-khoảng-eta-lúc-nhận-đơn)
 
 ## 6. Cài đặt
 
@@ -277,6 +277,14 @@ Cách khuyến nghị:
 docker compose exec jupyter python -u -m pipeline.flow
 ~~~
 
+Để công bố thêm khoảng ETA và cờ trễ trên cửa sổ phát triển cuối, bật tùy chọn sau. Hạn minh họa tính bằng phút từ lúc nhận đơn.
+
+~~~powershell
+docker compose exec jupyter python -u -m pipeline.flow --eta-intervals 360
+~~~
+
+Flow ghi metric vào MySQL `eta_interval_metrics` và lưu ba mô hình cùng bộ hiệu chỉnh ở `reports/eta/models/<run_id>.json`. Notebook 06 hướng dẫn nạp tệp này và truyền một đơn vào `predict_order`. [Nguồn và hợp đồng dữ liệu](docs/eta/training_data_lineage.md#4-dữ-liệu-được-lưu-và-đưa-lên-dashboard)
+
 Flow chạy theo thứ tự:
 
 ~~~text
@@ -301,13 +309,13 @@ Khi lỗi, xem bước cuối trong Prefect và chạy lại flow từ đầu. C
 
 Hướng dẫn notebook có một bảng đường dẫn đầu vào, điều kiện lọc và kết quả của từng bước theo luồng Prefect. [Thứ tự chạy notebook](notebooks/README.md)
 
-Notebook 06 kiểm tra một đơn thật từ `data/delivery_yt.csv`. Chạy các cell để tính nhãn và đặc trưng, xem các nhánh cây LightGBM rồi đối chiếu phép cộng với dự đoán của máy. [Đối chiếu tính tay](notebooks/06_eta_accept.ipynb)
+Notebook 06 kiểm tra một đơn thật từ `data/delivery_yt.csv`. Các cell tính nhãn và đặc trưng, lần theo cây LightGBM rồi đối chiếu phép cộng với dự đoán của máy. Phần cuối nạp mô hình khoảng ETA và kiểm tra cận 80%, hạn P90 và cờ trễ bằng tay. [Đối chiếu tính tay](notebooks/06_eta_accept.ipynb)
 
 ## 9. Dashboard và kết quả
 
 Sau khi flow Prefect hoàn tất, mở http://localhost:8501 và bấm làm mới nếu trang đang mở.
 
-Dashboard chỉ hiển thị biểu đồ khi lần mới nhất là `COMPLETED` và tất cả bảng dashboard có cùng `pipeline_run_id`. Lần đang chạy, thất bại, gián đoạn hoặc có bảng lẫn mã sẽ hiển thị trạng thái thay cho biểu đồ. Sau khi nâng cấp từ phiên bản chưa có nhật ký, chạy flow một lần để tạo dữ liệu có mã. Truy vấn MySQL trực tiếp và Metabase đọc bảng tại thời điểm truy vấn.
+Dashboard chỉ hiển thị biểu đồ khi lần mới nhất là `COMPLETED` và các bảng bắt buộc có cùng `pipeline_run_id`. Lần đang chạy, thất bại, gián đoạn hoặc thiếu bảng bắt buộc sẽ hiển thị trạng thái. Tab **Khoảng ETA** dùng `eta_interval_metrics` của chính lần chạy hoàn tất để hiển thị độ phủ theo cỡ lô, độ rộng và chất lượng của cờ trễ. Truy vấn MySQL trực tiếp và Metabase đọc bảng tại thời điểm truy vấn.
 
 Các Delta table chính:
 

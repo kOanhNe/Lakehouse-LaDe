@@ -6,6 +6,7 @@ TABLES = (
     "ml_feature_importance", "eta_prediction_sample", "eta_safe_metrics",
     "eta_paper_metrics", "pipeline_run_info",
 )
+OPTIONAL_TABLES = ("eta_interval_metrics",)
 
 LATEST_RUN_SQL = """
     SELECT run_id, prefect_run_id, status, stage, ended_at,
@@ -30,16 +31,18 @@ def load_snapshot(read_run, read_table):
         return status, run, {}
 
     tables = {}
-    for name in TABLES:
+    for name in (*TABLES, *OPTIONAL_TABLES):
         df = read_table(name)
         if (df is None or df.empty or "pipeline_run_id" not in df
                 or not df["pipeline_run_id"].eq(run["run_id"]).fillna(False).all()):
-            break
+            if name in TABLES:
+                break
+            continue
         tables[name] = df.drop(columns="pipeline_run_id")
 
     latest = read_run()
     if latest != run:
         return "CHANGED", latest, {}
-    if len(tables) != len(TABLES):
+    if not set(TABLES).issubset(tables):
         return "INCOMPLETE", run, {}
     return status, run, tables
