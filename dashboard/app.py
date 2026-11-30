@@ -1,38 +1,56 @@
-"""Dashboard tiếng Việt cho Lakehouse LaDe-D Yantai.
-
-Dashboard chỉ đọc các bảng serving trong MySQL. Nó không chạy lại pipeline và
-không tính lại metric từ dữ liệu raw, vì vậy số liệu hiển thị có thể truy vết
-về một lần chạy Prefect cụ thể.
-"""
+"""A delivery narrative built from one fully published MySQL snapshot."""
 from __future__ import annotations
 
+from html import escape
 import os
 
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-import insights
-from serving import LATEST_RUN_SQL, load_snapshot
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 
-st.set_page_config(page_title="LaDe-D | Lakehouse Analytics", page_icon="🚚", layout="wide",
-                   initial_sidebar_state="expanded")
+import insights
+from serving import LATEST_RUN_SQL, load_snapshot
 
-st.markdown("""
+
+INK = "#172c43"
+TEAL = "#087e78"
+MINT = "#9fcfca"
+AMBER = "#b84f24"
+MUTED = "#587087"
+
+STYLE = """
 <style>
-.block-container {padding-top: 1.2rem; padding-bottom: 2rem; max-width: 1500px;}
-[data-testid="stMetricValue"] {font-size: 1.65rem;}
-.hero {background: linear-gradient(120deg,#102a43,#167d9a); color:white; padding:1.5rem 2rem;
-       border-radius:16px; margin-bottom:1rem;}
-.hero h1 {margin:0 0 .35rem 0; font-size:2.1rem;}
-.hero p {margin:0; opacity:.9; font-size:1rem;}
-.note {background:#f0f7fa; border-left:4px solid #168aad; padding:.7rem 1rem; border-radius:4px;}
+[data-testid="stMain"] {background-color: rgba(67, 110, 143, .065);}
+.block-container {max-width: 1310px; padding-top: 2rem; padding-bottom: 3rem;}
+.report-hero {padding: 30px 36px 32px; border-radius: 21px; color: #f8fbff;
+  background: linear-gradient(112deg,#17324d 4%,#224a60 62%,#21615f 100%);}
+.report-hero h1 {color: #fff; font-size: clamp(1.95rem,4.5vw,3rem); line-height: 1.12;
+  letter-spacing: -0.045em; margin: 10px 0 8px; padding: 0;}
+.report-hero p {color: #e5edf6; margin: 0; font-size: 1.04rem;}
+.report-hero .report-source {color: #adede1; font-size: .82rem; font-weight: 600;}
+.report-nav {display: grid; gap: .36rem; margin-bottom: .95rem;}
+.report-nav a {display: block; color: inherit; text-decoration: none;
+  padding: .52rem .68rem; border-radius: .45rem; font-weight: 550;}
+.report-nav a:hover, .report-nav a:focus-visible {
+  background: color-mix(in srgb, currentColor 10%, transparent); text-decoration: underline;}
+[data-testid="stMetric"] {background: color-mix(in srgb, currentColor 3%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 17%, transparent);
+  border-top: 3px solid #9fcfca; border-radius: 12px; padding: 12px 14px 10px;}
+[data-testid="stMetricValue"] {font-size: clamp(1.3rem,2.45vw,2.1rem);
+  letter-spacing: -.045em; font-variant-numeric: tabular-nums;}
+[data-testid="stMetricLabel"] p {white-space: normal;}
+.report-takeaway {border-left: 3px solid #087e78; background: rgba(8, 126, 120, .12);
+  border-radius: 0 8px 8px 0; padding: .76rem 1rem; line-height: 1.58;}
+.report-takeaway strong {font-weight: 650;}
+@media(max-width: 640px) {
+  .block-container {padding-top: 1.25rem;}
+  .report-hero {padding: 22px;}
+}
 </style>
-""", unsafe_allow_html=True)
-
+"""
 
 DB_URL = URL.create("mysql+pymysql", username=os.getenv("MYSQL_USER", "delivery"),
                     password=os.getenv("MYSQL_PASSWORD", "delivery"), host=os.getenv("MYSQL_HOST", "mysql"),
@@ -57,7 +75,8 @@ def read_serving():
 
         def read_table(name):
             try:
-                return pd.read_sql(text(f"SELECT * FROM `{name}`"), connection)
+                with connection.execute(text(f"SELECT * FROM `{name}`")) as result:
+                    return pd.DataFrame.from_records(result.fetchall(), columns=list(result.keys()), coerce_float=True)
             except ProgrammingError as error:
                 if error.orig.args[0] == 1146:
                     return None
@@ -66,248 +85,350 @@ def read_serving():
         return load_snapshot(read_run, read_table)
 
 
-def fmt_minutes(value) -> str:
-    return "—" if pd.isna(value) else f"{float(value):,.1f} phút"
+def number(value, decimals=0):
+    if pd.isna(value):
+        return "—"
+    return f"{float(value):,.{decimals}f}".translate(str.maketrans(",.", ".,"))
 
 
-def pct(value) -> str:
-    return "—" if pd.isna(value) else f"{float(value) * 100:.1f}%"
+def percent(value):
+    return "—" if pd.isna(value) else f"{number(value, 1)}%"
 
 
-def chart(fig, height=380):
-    fig.update_layout(template="plotly_white", height=height, margin=dict(l=10, r=10, t=55, b=10),
-                      legend=dict(orientation="h", y=1.08, x=0))
-    st.plotly_chart(fig, width="stretch", config={"displaylogo": False})
+def duration(value):
+    if pd.isna(value):
+        return "—"
+    hours, minutes = divmod(round(float(value)), 60)
+    if hours:
+        return f"{hours} giờ {minutes:02d} phút" if minutes else f"{hours} giờ"
+    return f"{minutes} phút"
 
 
-if st.sidebar.button("🔄 Làm mới dữ liệu", width="stretch"):
-    st.rerun()
-
-try:
-    status, run, tables = read_serving()
-except SQLAlchemyError:
-    status, run, tables = "UNAVAILABLE", None, {}
-
-if status != "COMPLETED":
-    st.markdown('<div class="hero"><h1>🚚 LaDe-D Yantai</h1><p>Dashboard phân tích giao hàng trên kiến trúc Lakehouse</p></div>', unsafe_allow_html=True)
-    messages = {
-        "EMPTY": "Chưa có lần chạy Prefect được ghi nhận.",
-        "RUNNING": "Pipeline đang xử lý.",
-        "FAILED": "Lần chạy gần nhất thất bại.",
-        "INTERRUPTED": "Lần chạy gần nhất bị gián đoạn.",
-        "INCOMPLETE": "Dữ liệu serving thiếu hoặc không cùng mã lần chạy.",
-        "CHANGED": "Trạng thái pipeline vừa thay đổi. Bấm làm mới để đọc lại.",
-        "UNAVAILABLE": "Hiện không đọc được dữ liệu serving từ MySQL.",
-    }
-    st.warning(messages.get(status, "Trạng thái lần chạy chưa xác định."))
-    if run:
-        st.caption(f"Run {run['run_id']} · {run['stage']}")
-    st.stop()
-
-tables["ml_metrics"] = insights.spark_baseline_metrics(tables["ml_metrics"])
-o = tables["agg_overview"].iloc[0]
-run_text = f"Run {run['run_id']} · hoàn tất {run['ended_at']} UTC"
-
-st.markdown(f'<div class="hero"><h1>🚚 LaDe-D Yantai</h1><p>Phân tích chất lượng giao hàng, hiệu suất shipper và mô hình ETA · {run_text}</p></div>', unsafe_allow_html=True)
-
-with st.sidebar:
-    st.header("Bộ lọc dashboard")
-    st.caption("Các biểu đồ đọc từ bảng serving đã được Prefect ghi vào MySQL.")
-    st.divider()
-    st.subheader("Thông tin hệ thống")
-    st.write("**Nguồn:** LaDe-D · Yantai")
-    st.write("**Grain fact:** một dòng / đơn hàng")
-    st.write("**Đơn vị:** phút, km")
-    st.caption("Dashboard không thay thế kiểm định dữ liệu và không dùng để chọn model trên test.")
-
-tab_overview, tab_ops, tab_paper, tab_protocol_b, tab_intervals, tab_spark, tab_data = st.tabs([
-    "📊 Tổng quan", "🛵 Shipper & khu vực", "🎯 Protocol P", "Protocol B", "Khoảng ETA",
-    "Spark LR/GBT", "🔎 Chất lượng & lineage",
-])
+def date_range(start, end):
+    if pd.isna(start) or pd.isna(end):
+        return ""
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    if start == end:
+        return f"{start:%d/%m/%Y}"
+    return f"{start:%d/%m}–{end:%d/%m/%Y}" if start.year == end.year else f"{start:%d/%m/%Y}–{end:%d/%m/%Y}"
 
 
-def comments(lines, title="Nhận xét"):
-    if lines:
-        st.markdown(f"<div class='note'><b>{title}</b><ul style='margin:.3rem 0 0 1.1rem'>"
-                    + "".join(f"<li>{x}</li>" for x in lines) + "</ul></div>", unsafe_allow_html=True)
+def chart(figure, *, height=305):
+    figure.update_layout(
+        template="plotly_white", height=height, margin=dict(l=5, r=12, t=22, b=8),
+        paper_bgcolor="#fff", plot_bgcolor="#fff", separators=",.",
+        font=dict(color=INK, family="Segoe UI, sans-serif", size=13),
+        legend=dict(orientation="h", y=1.05, x=0, font=dict(size=12)),
+    )
+    figure.update_xaxes(gridcolor="#e8edf2", zeroline=False, automargin=True)
+    figure.update_yaxes(gridcolor="#e8edf2", zeroline=False, automargin=True)
+    st.plotly_chart(figure, width="stretch", theme=None, config={"displayModeBar": False, "scrollZoom": False})
 
 
-with tab_overview:
-    st.subheader("Bức tranh chung")
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Tổng đơn", f"{int(o['total_orders']):,}")
-    c2.metric("Shipper", f"{int(o['couriers']):,}")
-    c3.metric("Thời gian trung vị", fmt_minutes(o['median_delivery_minutes']))
-    c4.metric("Tỷ lệ đơn chậm", pct(o['late_rate']))
-    c5.metric("Đơn trên 24 giờ", pct(o['over_24h_rate']))
-    st.markdown("<div class='note'>Thời gian xử lý là từ lúc nhận đơn đến lúc hoàn tất giao, không phải thời gian lái xe. Trung vị được ưu tiên vì dữ liệu có một số đơn rất dài.</div>", unsafe_allow_html=True)
+def takeaway(body):
+    st.markdown(f'<div class="report-takeaway">{body}</div>', unsafe_allow_html=True)
 
-    comments(insights.overview_insights(o, tables["agg_hourly"], tables["agg_region_summary"]))
+
+def hero(period=""):
+    source = f"LaDe-D · {period}" if period else "LaDe-D · Yantai"
+    st.markdown(
+        f'<header class="report-hero"><div class="report-source">{escape(source)}</div>'
+        "<h1>Giao hàng ở Yantai</h1>"
+        "<p>Từ lúc shipper nhận đơn đến khi giao xong.</p></header>",
+        unsafe_allow_html=True,
+    )
+
+
+def render_overview(summary, weekly, threshold):
+    st.header("Giao hàng mất bao lâu?", anchor="van-hanh")
+    volume, median, tail, late = st.columns(4, gap="small")
+    volume.metric("Đơn đã giao", number(summary.total_orders),
+                  help="Tổng đơn hợp lệ trong bảng fact của lần chạy.")
+    median.metric("Thời gian điển hình", duration(summary.get("median_delivery_minutes")),
+                  help="Trung vị. Khoảng một nửa số đơn hoàn tất trong thời lượng này.")
+    tail.metric("90% đơn giao trong", duration(summary.get("p90_delivery_minutes")),
+                help="Phân vị 90. Khoảng 9 trên 10 đơn hoàn tất trong thời lượng này.")
+    late_label = f"Đơn vượt {duration(threshold)}" if pd.notna(threshold) else "Vượt ngưỡng theo dõi"
+    late.metric(late_label, percent(summary.late_rate * 100),
+                help="Tỷ lệ đơn có thời lượng lớn hơn ngưỡng theo dõi của lần chạy.")
+
+    median_min = summary.get("median_delivery_minutes")
+    tail_min = summary.get("p90_delivery_minutes")
+    over_day = summary.get("over_24h_rate")
+    if pd.notna(tail_min) and pd.notna(median_min) and pd.notna(over_day):
+        takeaway(f"Mốc của 90% đơn dài hơn thời gian điển hình <strong>{duration(tail_min - median_min)}</strong>. "
+                 f"<strong>{percent(over_day * 100)}</strong> số đơn mất hơn một ngày.")
+
+    with st.container(border=True):
+        st.subheader("Số đơn theo tuần nhận")
+        figure = go.Figure()
+        for label, counts, color in (
+            ("Trong ngưỡng", weekly.total_orders - weekly.late_orders_est, MINT),
+            ("Vượt ngưỡng", weekly.late_orders_est, AMBER),
+        ):
+            figure.add_bar(
+                name=label, x=weekly.week, y=counts, marker_color=color,
+                hovertemplate="Tuần từ %{x|%d/%m}<br>%{y:,.0f} đơn<extra>" + label + "</extra>",
+            )
+        figure.update_layout(barmode="stack", bargap=.24)
+        figure.update_xaxes(tickformat="%d/%m")
+        figure.update_yaxes(title="Số đơn", tickformat=",.0f", rangemode="tozero")
+        chart(figure)
+        st.caption("Tuần bắt đầu vào thứ Hai. Tuần đầu và cuối có thể thiếu ngày. "
+                   "Số đơn vượt ngưỡng được ước tính từ tỷ lệ trong MySQL.")
+
+
+def render_locations(tables, overview):
+    st.header("Nơi nào tập trung nhiều đơn vượt ngưỡng?", anchor="diem-tap-trung")
+    regions = insights.rank_late_orders(tables["agg_region_summary"], "region_id")
+    if regions.empty:
+        st.info("Lần chạy này chưa có đủ số liệu theo khu vực.")
+        return
+
+    lead = regions.iloc[0]
+    late_total = regions.late_orders_est.sum()
+    if late_total > 0:
+        lead_id = escape(str(regions.region_id.iloc[0]))
+        takeaway(f"Ưu tiên kiểm tra <strong>vùng {lead_id}</strong> với khoảng "
+                 f"<strong>{number(lead.late_orders_est)} đơn vượt ngưỡng</strong>, "
+                 f"chiếm {percent(100 * lead.late_orders_est / late_total)} số đơn vượt ngưỡng trên toàn Yantai.")
+    else:
+        st.caption("Các vùng được ghi nhận đều nằm trong ngưỡng theo dõi của lần chạy.")
+
+    region_id = st.selectbox(
+        "Xem chi tiết khu vực", regions.region_id.tolist(), format_func=lambda value: f"Vùng {value}",
+        key="story_region",
+    )
+    left, right = st.columns([1.1, 1], gap="medium")
+    with left, st.container(border=True):
+        top = regions.head(7)
+        shown = (top if region_id in top.region_id.values else
+                 pd.concat([top.iloc[:-1], regions.loc[regions.region_id.eq(region_id)]]))
+        shown = shown.iloc[::-1]
+        st.subheader("Khu vực theo số đơn vượt ngưỡng")
+        figure = go.Figure(go.Bar(
+            x=shown.late_orders_est, y=shown.region_id.map(lambda value: f"Vùng {value}"),
+            orientation="h", marker_color=[AMBER if value == region_id else MINT for value in shown.region_id],
+            customdata=shown.assign(rate_pct=shown.late_rate.mul(100))[["total_orders", "rate_pct"]],
+            hovertemplate="%{y}<br>Khoảng %{x:,.0f} đơn vượt ngưỡng<br>"
+                          "%{customdata[1]:.1f}% của %{customdata[0]:,.0f} đơn<extra></extra>",
+        ))
+        figure.update_xaxes(title="Số đơn vượt ngưỡng (ước tính)", rangemode="tozero")
+        chart(figure)
+        st.caption("Chọn vùng để đọc đồng thời số đơn, tỷ lệ và diễn biến theo tuần.")
+
+    with right, st.container(border=True):
+        row = regions.loc[regions.region_id.eq(region_id)].iloc[0]
+        st.subheader(f"Vùng {region_id} qua các tuần")
+        st.write(f"**{number(row.total_orders)} đơn**, **{percent(row.late_rate * 100)}** vượt ngưỡng "
+                 f"và thời gian giao điển hình **{duration(row.get('median_delivery_minutes'))}**.")
+        daily = tables["agg_region_daily"]
+        region_weekly = insights.weekly_activity(daily.loc[daily.region_id.eq(region_id)])
+        figure = go.Figure(go.Scatter(
+            x=region_weekly.week, y=region_weekly.late_rate.mul(100), mode="lines+markers",
+            line=dict(color=AMBER, width=2.8), customdata=region_weekly.total_orders,
+            hovertemplate="Tuần từ %{x|%d/%m}<br>%{y:.1f}% vượt ngưỡng · %{customdata:,.0f} đơn<extra></extra>",
+        ))
+        if pd.notna(overview.late_rate):
+            figure.add_hline(y=overview.late_rate * 100, line_dash="dash", line_color=MUTED)
+        figure.update_xaxes(tickformat="%d/%m")
+        figure.update_yaxes(title="Đơn vượt ngưỡng (%)", rangemode="tozero")
+        chart(figure, height=238)
+        st.caption("Nét đứt là tỷ lệ của toàn thành phố trong cả kỳ.")
+
+    with st.expander("Chi tiết theo giờ nhận"):
+        hourly = insights.rank_late_orders(tables["agg_hourly"], "accept_hour")
+        if not hourly.empty and hourly.late_orders_est.sum() > 0:
+            peak = hourly.iloc[0]
+            st.write(f"Trên toàn Yantai, khung **{int(peak.accept_hour):02d}:00–"
+                     f"{(int(peak.accept_hour) + 1) % 24:02d}:00** góp nhiều đơn vượt ngưỡng nhất "
+                     f"(khoảng **{number(peak.late_orders_est)} đơn** trên {number(peak.total_orders)} đơn nhận).")
+        st.dataframe(hourly[["accept_hour", "total_orders", "late_rate", "late_orders_est"]].assign(
+            late_rate=hourly.late_rate.map(lambda value: percent(value * 100)),
+            late_orders_est=hourly.late_orders_est.round(),
+        ).rename(columns={"accept_hour": "Giờ nhận", "total_orders": "Số đơn",
+                          "late_rate": "Tỷ lệ vượt ngưỡng", "late_orders_est": "Vượt ngưỡng (ước tính)"}),
+            hide_index=True, width="stretch")
+
+    with st.expander("Shipper có khu vực chính tại vùng đã chọn"):
+        couriers = tables["agg_courier_performance"]
+        ranked = insights.rank_late_orders(couriers.loc[couriers.main_region_id.eq(region_id)], "courier_id")
+        st.caption("Bảng tính tất cả đơn của từng shipper. Khu vực chính là nơi shipper giao nhiều đơn nhất.")
+        rows = ranked[["courier_id", "total_orders", "late_rate", "late_orders_est", "median_delivery_minutes"]]
+        st.dataframe(rows.assign(late_rate=rows.late_rate.map(lambda value: percent(value * 100)),
+                                late_orders_est=rows.late_orders_est.round()).rename(columns={
+            "courier_id": "Shipper", "total_orders": "Số đơn", "late_rate": "Tỷ lệ vượt ngưỡng",
+            "late_orders_est": "Vượt ngưỡng (ước tính)", "median_delivery_minutes": "Trung vị (phút)",
+        }), hide_index=True, width="stretch")
+
+
+def evaluation_period(row):
+    start, end = row.get("score_start"), row.get("score_end_exclusive")
+    if pd.isna(start) or pd.isna(end):
+        return ""
+    return date_range(start, pd.Timestamp(end) - pd.Timedelta(days=1))
+
+
+def render_predictions(tables):
+    st.header("ETA hữu ích đến đâu khi nhận đơn?", anchor="eta")
+    scored = insights.point_score_window(tables["eta_safe_metrics"])
+    if scored.empty:
+        st.info("Lần chạy này chưa ghi kết quả dự báo điểm.")
+    else:
+        first = scored.iloc[0]
+        scope = {
+            "rolling_validation": "Cửa sổ phát triển cuối",
+            "calibration": "Tập hiệu chỉnh",
+        }.get(first.get("evaluation_scope"), "Tập kiểm tra lịch sử" if first.get("split") == "test"
+              else "Tập đánh giá lịch sử")
+        period = evaluation_period(first)
+        size = f"{number(first['n'])} đơn" if pd.notna(first.get("n")) else ""
+        st.caption(" · ".join(part for part in ("Protocol B", scope, period, size) if part))
+
+        values = scored.reindex(columns=["mae", "acc30_pct", "acc60_pct"]).mean()
+        cards = [
+            (label, formatted) for value, label, formatted in (
+                (values.mae, "Sai số tuyệt đối trung bình", duration(values.mae)),
+                (values.acc30_pct, "Sai số trong 30 phút", percent(values.acc30_pct)),
+                (values.acc60_pct, "Sai số trong 60 phút", percent(values.acc60_pct)),
+            ) if pd.notna(value)
+        ]
+        if cards:
+            for column, (label, formatted) in zip(st.columns(len(cards), gap="small"), cards):
+                column.metric(label, formatted)
+        if pd.notna(values.acc30_pct):
+            takeaway(f"Nếu nghiệp vụ cần sai số trong 30 phút, "
+                     f"có khoảng <strong>{number(100 - values.acc30_pct)} trên 100 đơn</strong> "
+                     "nằm ngoài khoảng đó trên tập chấm.")
+
+    intervals = tables.get("eta_interval_metrics")
+    summary = intervals.loc[intervals.scope.eq("window")] if intervals is not None and "scope" in intervals else None
+    if summary is None or summary.empty:
+        st.caption("Kết quả khoảng ETA xuất hiện ở đây khi lần chạy bật tùy chọn khoảng dự đoán.")
+    else:
+        render_intervals(intervals, summary.iloc[0])
+
+    with st.expander("Số liệu ETA theo seed"):
+        st.dataframe(scored, hide_index=True, width="stretch")
+
+
+def render_intervals(intervals, summary):
+    st.subheader("Mức bất định của dự báo")
+    st.caption(f"{evaluation_period(summary)} · {number(summary['n'])} đơn · seed {number(summary.seed)}")
+    a, b, c = st.columns(3, gap="small")
+    a.metric("Độ phủ khoảng 80%", percent(summary.interval_coverage_pct),
+             help="Tỷ lệ thời lượng thực tế nằm giữa hai cận dự đoán.")
+    b.metric("Độ rộng điển hình", duration(summary.median_width_min),
+             help="Trung vị độ dài giữa cận dưới và cận trên của khoảng 80%.")
+    c.metric("Giao trong hạn P90", percent(summary.promise_coverage_pct),
+             help="Tỷ lệ đơn giao xong trước hoặc tại hạn P90 đã hiệu chỉnh.")
+
+    batches = intervals.loc[intervals.scope.eq("batch_size")].copy()
+    left, right = st.columns([1.1, 1], gap="medium")
+    with left, st.container(border=True):
+        st.write("**Độ phủ theo cỡ lô nhận đơn**")
+        if not batches.empty:
+            batches["batch"] = pd.Categorical(batches.group_label.astype(str), ["1", "2-3", "4+"], ordered=True)
+            batches = batches.sort_values("batch")
+            figure = go.Figure(go.Bar(
+                x=batches.group_label, y=batches.interval_coverage_pct,
+                marker_color=[TEAL if value >= 80 else AMBER for value in batches.interval_coverage_pct],
+                customdata=batches["n"], hovertemplate="Lô %{x} đơn<br>%{y:.1f}% trên %{customdata:,.0f} đơn<extra></extra>",
+            ))
+            figure.add_hline(y=80, line_dash="dash", line_color=MUTED)
+            figure.update_xaxes(type="category", title="Số đơn cùng shipper và thời điểm nhận")
+            figure.update_yaxes(title="Độ phủ (%)", range=[0, 100])
+            chart(figure, height=240)
+        st.caption("Cỡ lô được xác định từ dữ liệu lịch sử. Nét đứt đánh dấu mức phủ 80%.")
+    with right, st.container(border=True):
+        st.write(f"**Cờ nguy cơ vượt {duration(summary.deadline_minutes)}**")
+        st.write(f"Trong tập chấm, **{percent(summary.late_risk_flag_rate_pct)}** đơn bị gắn cờ. "
+                 f"Tỷ lệ giao quá hạn thực tế là **{percent(summary.deadline_late_base_pct)}**.")
+        if pd.notna(summary.late_risk_precision_pct):
+            st.write(f"Trong các đơn bị gắn cờ, **{percent(summary.late_risk_precision_pct)}** thực sự quá hạn.")
+        st.caption("Cờ bật khi hạn P90 đã hiệu chỉnh vượt hạn minh họa.")
+    st.caption("Để dùng kết quả làm cam kết với khách, cần đánh giá trên một giai đoạn vận hành độc lập.")
+
+
+def render_methods(tables, run):
+    st.header("Đối chiếu nghiên cứu và dữ liệu", anchor="doi-chieu")
+    with st.expander("Protocol P · Tái lập bài báo LaDe"):
+        st.caption("Dự báo thời gian còn lại sau một lần giao. Tập đánh giá gồm các cặp có nhãn 1–120 phút. "
+                   "Tốc độ và cách dựng tập đơn chờ có phụ thuộc dữ liệu tương lai.")
+        paper = insights.paper_summary(tables["eta_paper_metrics"])
+        st.dataframe(paper.reindex(columns=["mae", "rmse_paper", "acc20"]).rename_axis("Mô hình").round(2).rename(columns={
+            "mae": "MAE (phút)", "rmse_paper": "RMSE theo bài báo", "acc20": "ACC@20 (%)",
+        }), width="stretch")
+        st.write("**Số liệu tham chiếu trong bài báo**")
+        st.dataframe(pd.DataFrame.from_dict(insights.PAPER, orient="index", columns=[
+            "MAE (phút)", "RMSE theo bài báo", "ACC@20 (%)",
+        ]), width="stretch")
+
+    with st.expander("Spark LR/GBT · Mốc tham chiếu thời lượng giao"):
+        metrics = insights.spark_baseline_metrics(tables["ml_metrics"])
+        if metrics.cohort.eq("test (tất cả)").any():
+            st.caption("Tập kiểm tra gồm các đơn từ ngày cắt. Lát không quá 24 giờ được báo cáo riêng.")
+        else:
+            st.caption("Tập kiểm tra lịch sử giữ đơn GPS hợp lệ, tối đa 50 km và tối đa 24 giờ.")
+        st.dataframe(metrics, width="stretch", hide_index=True)
+
+    with st.expander("Nguồn số liệu và tải bảng CSV"):
+        st.caption(f"Lần chạy {run['run_id']} hoàn tất lúc {run['ended_at']} UTC.")
+        st.dataframe(tables["pipeline_run_info"], width="stretch", hide_index=True)
+        choice = st.selectbox("Bảng MySQL", list(tables), key="download_table")
+        st.download_button("Tải CSV", tables[choice].to_csv(index=False).encode("utf-8-sig"),
+                           file_name=f"{choice}.csv", mime="text/csv")
+
+
+def main():
+    st.set_page_config(page_title="Giao hàng ở Yantai", layout="wide", initial_sidebar_state="expanded")
+    st.markdown(STYLE, unsafe_allow_html=True)
+    with st.sidebar:
+        st.caption("LADE-D")
+        st.markdown("### Giao hàng ở Yantai")
+        st.button("Làm mới dữ liệu", width="stretch")
+
+    try:
+        status, run, tables = read_serving()
+    except SQLAlchemyError:
+        status, run, tables = "UNAVAILABLE", None, {}
+    if status != "COMPLETED":
+        hero()
+        messages = {
+            "EMPTY": "Chưa có lần chạy Prefect được ghi nhận.",
+            "RUNNING": "Pipeline đang xử lý. Làm mới khi lần chạy hoàn tất.",
+            "FAILED": "Lần chạy gần nhất thất bại. Xem bước cuối trong Prefect.",
+            "INTERRUPTED": "Lần chạy gần nhất bị gián đoạn. Cần một lần chạy Prefect hoàn tất để công bố số liệu.",
+            "INCOMPLETE": "Dữ liệu serving thiếu bảng hoặc có mã lần chạy khác nhau.",
+            "CHANGED": "Trạng thái pipeline vừa thay đổi. Bấm làm mới để đọc lại.",
+            "UNAVAILABLE": "Hiện chưa kết nối được MySQL.",
+        }
+        st.warning(messages.get(status, "Trạng thái lần chạy chưa xác định."))
+        if run:
+            st.caption(f"Lần chạy {run['run_id']} · {run['stage']}")
+        return
+
+    with st.sidebar:
+        st.markdown(
+            '<nav class="report-nav" aria-label="Mạch phân tích">'
+            '<a href="#van-hanh">Quy mô và thời gian giao</a>'
+            '<a href="#diem-tap-trung">Khu vực cần kiểm tra</a>'
+            '<a href="#eta">ETA lúc nhận</a>'
+            '<a href="#doi-chieu">Đối chiếu và dữ liệu</a>'
+            '</nav>', unsafe_allow_html=True,
+        )
 
     daily = tables["agg_region_daily"]
-    if daily is not None and not daily.empty:
-        regions = sorted(daily.region_id.dropna().unique().tolist())
-        selected = st.multiselect("Chọn khu vực", regions, default=regions, key="overview_regions")
-        d = daily[daily.region_id.isin(selected)].copy()
-        d["order_date"] = pd.to_datetime(d["order_date"])
-        d["weighted_minutes"] = d.avg_delivery_minutes * d.total_orders
-        trend = d.groupby("order_date", as_index=False).agg(total_orders=("total_orders", "sum"), weighted_minutes=("weighted_minutes", "sum"))
-        trend["avg_delivery_minutes"] = trend.weighted_minutes / trend.total_orders
-        a, b = st.columns(2)
-        with a:
-            chart(px.area(trend, x="order_date", y="total_orders", labels={"order_date": "Ngày", "total_orders": "Số đơn"}, title="Số đơn theo ngày"))
-        with b:
-            chart(px.line(trend, x="order_date", y="avg_delivery_minutes", markers=True, labels={"order_date": "Ngày", "avg_delivery_minutes": "Phút"}, title="Thời gian trung bình theo ngày"))
+    dates = pd.to_datetime(daily.order_date)
+    hero(date_range(dates.min(), dates.max()))
+    summary = tables["agg_overview"].iloc[0]
+    threshold = tables["pipeline_run_info"].iloc[0].get("late_threshold_min")
+    weekly = insights.weekly_activity(daily)
+    render_overview(summary, weekly, threshold)
+    render_locations(tables, summary)
+    render_predictions(tables)
+    render_methods(tables, run)
 
-    sample = tables["eta_prediction_sample"]
-    if sample is not None and not sample.empty:
-        st.subheader("Phân phối thời gian xử lý")
-        cap = sample.actual_minutes.quantile(.99)
-        chart(px.histogram(sample[sample.actual_minutes <= cap], x="actual_minutes", nbins=55,
-                           labels={"actual_minutes": "Thời gian (phút)"}, title="Mẫu 3.000 đơn kiểm tra, cắt hiển thị 1% đuôi dài nhất"), 350)
 
-with tab_ops:
-    courier = tables["agg_courier_performance"]
-    region = tables["agg_region_summary"]
-    if courier is not None and not courier.empty:
-        st.subheader("Hiệu suất shipper")
-        f1, f2, f3 = st.columns(3)
-        region_options = sorted(courier.main_region_id.dropna().unique().tolist())
-        chosen_regions = f1.multiselect("Khu vực chính", region_options, default=region_options, key="courier_regions")
-        min_orders = f2.slider("Số đơn tối thiểu", 0, int(courier.total_orders.max()), min(200, int(courier.total_orders.max())), step=25)
-        rank_key = f3.selectbox("Xếp hạng theo", ["late_rate", "median_delivery_minutes", "avg_delivery_minutes", "total_orders"], format_func=lambda x: {"late_rate":"Tỷ lệ chậm", "median_delivery_minutes":"Trung vị", "avg_delivery_minutes":"Trung bình", "total_orders":"Số đơn"}[x])
-        comments(insights.courier_insights(courier), "Nhận xét về shipper")
-        c = courier[(courier.total_orders >= min_orders) & courier.main_region_id.isin(chosen_regions)].copy().sort_values(rank_key, ascending=rank_key != "total_orders")
-        if c.empty:
-            st.info("Không có shipper phù hợp bộ lọc.")
-        else:
-            top = c.head(15).copy()
-            top["shipper"] = "Shipper " + top.courier_id.astype(str)
-            chart(px.bar(top, x=rank_key, y="shipper", orientation="h", text=rank_key, title="15 shipper theo tiêu chí đã chọn", labels={rank_key: rank_key, "shipper":""}), 500)
-            chart(px.scatter(c, x="total_orders", y="median_delivery_minutes", color="late_rate", hover_data=["courier_id", "main_region_id"], title="Số đơn, thời gian trung vị và tỷ lệ chậm"), 430)
-            show = c.copy()
-            show["late_rate"] = show.late_rate.map(lambda x: f"{x:.1%}")
-            st.dataframe(show, width="stretch", hide_index=True)
-    if region is not None and not region.empty:
-        st.subheader("So sánh khu vực")
-        rs = region.copy(); rs["khu_vuc"] = "KV " + rs.region_id.astype(str)
-        a, b = st.columns(2)
-        with a:
-            chart(px.bar(rs.sort_values("median_delivery_minutes"), x="khu_vuc", y="median_delivery_minutes", title="Thời gian trung vị theo khu vực", labels={"khu_vuc":"Khu vực", "median_delivery_minutes":"Phút"}))
-        with b:
-            chart(px.bar(rs.sort_values("late_rate", ascending=False), x="khu_vuc", y="late_rate", title="Tỷ lệ đơn chậm theo khu vực", labels={"khu_vuc":"Khu vực", "late_rate":"Tỷ lệ"}), 380)
-            st.dataframe(rs, width="stretch", hide_index=True)
-    hourly = tables["agg_hourly"]
-    if hourly is not None and not hourly.empty:
-        st.subheader("Theo giờ nhận đơn")
-        chart(px.line(hourly.sort_values("accept_hour"), x="accept_hour", y=["total_orders", "median_delivery_minutes"], markers=True, title="Số đơn và thời gian trung vị theo giờ nhận"), 420)
-
-with tab_paper:
-    st.subheader("Protocol P · ETA chính, tái lập LaDe")
-    st.markdown("Tại thời điểm shipper vừa giao xong một đơn, mô hình dự đoán **mỗi đơn còn đang cầm sẽ giao sau bao nhiêu phút**. "
-                "Đây là phép tái lập ngoại tuyến để đối chiếu mô tả với bài báo. Cohort dùng nhãn 1–120 phút.")
-    pm = tables["eta_paper_metrics"]
-    if pm is None or pm.empty:
-        st.info("Chưa có bảng `eta_paper_metrics`. Chạy lại pipeline (task 4c) rồi bấm làm mới.")
-    else:
-        wide = insights.paper_summary(pm)
-        ours = wide.reset_index().rename(columns={"index": "Mô hình", "mae": "MAE", "rmse_paper": "RMSE", "acc20": "ACC@20 (%)"})
-        paper_rows = pd.DataFrame([{"Mô hình": f"Bài báo: {k}", "MAE": v[0], "RMSE": v[1], "ACC@20 (%)": v[2]} for k, v in insights.PAPER.items()])
-        both = pd.concat([ours[["Mô hình", "MAE", "RMSE", "ACC@20 (%)"]], paper_rows], ignore_index=True)
-        both["Nguồn"] = ["Đồ án"] * len(ours) + ["Bài báo"] * len(paper_rows)
-        k1, k2, k3 = st.columns(3)
-        if "LightGBM" in wide.index and "SPEED" in wide.index:
-            k1.metric("MAE LightGBM · Protocol P", f"{wide.loc['LightGBM', 'mae']:.1f} phút",
-                      f"{wide.loc['LightGBM', 'mae'] - wide.loc['SPEED', 'mae']:.1f} so với SPEED", delta_color="inverse")
-            k2.metric("ACC@20 LightGBM", f"{wide.loc['LightGBM', 'acc20']:.1f}%")
-            k3.metric("MAE SPEED", f"{wide.loc['SPEED', 'mae']:.1f} phút", f"bài báo: {insights.PAPER['speed'][0]}", delta_color="off")
-        a, b = st.columns(2)
-        with a:
-            chart(px.bar(both, x="Mô hình", y="MAE", color="Nguồn", title="MAE (phút, càng thấp càng tốt)"), 420)
-        with b:
-            chart(px.bar(both, x="Mô hình", y="ACC@20 (%)", color="Nguồn", title="Tỷ lệ sai không quá 20 phút (%)"), 420)
-        st.dataframe(both.round(2), width="stretch", hide_index=True)
-        comments(insights.paper_insights(pm))
-        st.markdown("<div class='note'><b>Lưu ý khi diễn giải.</b> Bộ lọc nhãn 1–120 phút loại khoảng một nửa số cặp (truy vấn, đơn), "
-                    "nên sai số chỉ áp dụng cho cohort này. Tốc độ shipper dùng cả file. Số đơn còn lại và thứ hạng khoảng cách "
-                    "phụ thuộc nhãn tương lai. LightGBM lấy trung bình 3 seed.</div>", unsafe_allow_html=True)
-
-with tab_protocol_b:
-    st.subheader("Protocol B · ETA tại lúc nhận đơn")
-    st.markdown("Đánh giá ETA vận hành trong đồ án tại lúc shipper nhận đơn. "
-                "Các chỉ số áp dụng cho cửa sổ và phiên bản ghi trong lần chạy.")
-    safe = tables["eta_safe_metrics"]
-    if safe is not None and not safe.empty:
-        columns = ["variant", "evaluation_scope", "score_start", "score_end_exclusive",
-                   "split", "seed", "n", "mae", "wape_pct", "acc30_pct", "acc60_pct", "p90_abs_error_min"]
-        if "variant" not in safe:
-            st.caption("Kết quả lịch sử của lần chạy Protocol B gốc.")
-        else:
-            st.caption("rolling_validation là cửa sổ validation cuối. calibration là điểm trên tập hiệu chỉnh.")
-        st.dataframe(safe[[name for name in columns if name in safe]], width="stretch", hide_index=True)
-
-with tab_intervals:
-    intervals = tables.get("eta_interval_metrics")
-    summary_rows = intervals.loc[intervals.scope.eq("window")] if intervals is not None and "scope" in intervals else None
-    if summary_rows is None or summary_rows.empty:
-        st.info("Lần chạy này chưa công bố khoảng ETA. Bật tùy chọn --eta-intervals để chấm trên cửa sổ phát triển.")
-    else:
-        summary = summary_rows.iloc[0]
-        st.caption(f"Protocol B · Cửa sổ phát triển [{summary.score_start}, {summary.score_end_exclusive}) "
-                   f"· {summary.n:,} đơn · seed {summary.seed}")
-        a, b, c = st.columns(3)
-        a.metric("Độ phủ khoảng 80%", f"{summary.interval_coverage_pct:.1f}%")
-        b.metric("Độ rộng trung vị", fmt_minutes(summary.median_width_min))
-        c.metric("Đúng hạn theo P90", f"{summary.promise_coverage_pct:.1f}%")
-        batches = intervals.loc[intervals.scope.eq("batch_size")]
-        if not batches.empty:
-            coverage = px.bar(
-                batches, x="group_label", y="interval_coverage_pct", hover_data=["n", "median_width_min"],
-                category_orders={"group_label": ["1", "2-3", "4+"]}, range_y=[0, 100],
-                title="Độ phủ theo số đơn cùng shipper và thời điểm nhận",
-                labels={"group_label": "Số đơn", "interval_coverage_pct": "Độ phủ (%)",
-                        "n": "Số mẫu", "median_width_min": "Độ rộng trung vị (phút)"},
-            )
-            coverage.add_hline(y=80, line_dash="dash", annotation_text="Mục tiêu 80%")
-            chart(coverage)
-            st.caption("Cỡ lô là lát phân tích sau khi có toàn bộ sự kiện cùng thời điểm.")
-        st.write(f"Hạn minh họa {summary.deadline_minutes:g} phút · gắn cờ {summary.late_risk_flag_rate_pct:.1f}% "
-                 f"· trễ thực tế {summary.deadline_late_base_pct:.1f}%.")
-        if pd.notna(summary.late_risk_precision_pct):
-            st.write(f"Trong nhóm gắn cờ, {summary.late_risk_precision_pct:.1f}% đơn trễ thực tế.")
-        st.caption("Độ phủ đo trên dữ liệu Yantai lịch sử. Cờ đánh dấu khi hạn P90 đã hiệu chỉnh vượt hạn minh họa.")
-        columns = [
-            "scope", "group_label", "n", "interval_coverage_pct", "median_width_min", "promise_coverage_pct",
-            "pinball_p10_minutes", "pinball_p50_minutes", "pinball_p90_minutes", "p50_mean_error_min",
-        ]
-        st.dataframe(intervals[columns].round(2), width="stretch", hide_index=True)
-
-with tab_spark:
-    st.subheader("Spark LR/GBT · Baseline thời lượng giao hàng")
-    metrics = tables["ml_metrics"]
-    if metrics.cohort.eq("test (tất cả)").any():
-        st.markdown("Đặc trưng dùng sự kiện đã quan sát tại lúc nhận. Tập chấm gồm các đơn có nhãn hợp lệ "
-                    "từ ngày cắt. Lát ≤24 giờ được tính sau dự đoán.")
-    else:
-        st.caption("Snapshot lịch sử dùng cohort GPS hợp lệ, khoảng cách tối đa 50 km và thời lượng tối đa 24 giờ.")
-    st.dataframe(metrics, width="stretch", hide_index=True)
-    plot = metrics.dropna(subset=["mae"])
-    if not plot.empty:
-        chart(px.bar(plot, x="model", y="mae", color="cohort", barmode="group", title="MAE của baseline Spark",
-                     labels={"model": "Mô hình", "mae": "Phút", "cohort": "Tập chấm"}), 400)
-    imp = tables["ml_feature_importance"]
-    if imp is not None and not imp.empty:
-        st.subheader("Độ quan trọng feature của GBT phụ")
-        chart(px.bar(imp.sort_values("importance"), x="importance", y="feature", orientation="h", title="Feature importance"), 400)
-
-with tab_data:
-    st.subheader("Lineage và trạng thái dữ liệu")
-    st.write("Silver giữ các cờ chất lượng 24 giờ và 50 km. Báo cáo Spark hiện tại dùng ngưỡng 24 giờ để tách lát sau dự đoán.")
-    info = tables["pipeline_run_info"]
-    if info is not None and not info.empty:
-        st.dataframe(info, width="stretch", hide_index=True)
-    st.subheader("Tải bảng đang hiển thị")
-    choices = {key: value for key, value in tables.items() if not value.empty}
-    selected_table = st.selectbox("Chọn bảng", list(choices), key="download_table")
-    if selected_table:
-        st.download_button("⬇️ Tải CSV", choices[selected_table].to_csv(index=False).encode("utf-8-sig"), file_name=f"{selected_table}.csv", mime="text/csv")
+if __name__ == "__main__":
+    main()

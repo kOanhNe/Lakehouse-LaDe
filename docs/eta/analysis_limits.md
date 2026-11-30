@@ -271,7 +271,7 @@ sau hiệu chỉnh, độ rộng, hạn P90, ba pinball loss và sai lệch trun
 đơn sinh từ `--predictions-output` để so tay lại dự đoán và nhãn.
 [Kết quả từng cửa sổ, lô, vùng, khung giờ và lát thời lượng](../../reports/eta/eta_accept_intervals_rolling.csv) · [Notebook tính tay](../../notebooks/06_eta_accept.ipynb)
 
-Khi bật `--eta-intervals 360` trong Prefect, tab **Khoảng ETA** hiển thị
+Khi bật `--eta-intervals 360` trong Prefect, mục **ETA lúc nhận** hiển thị
 cửa sổ phát triển cuối của chính lần chạy đã hoàn tất. Biểu đồ hiển thị độ
 phủ theo cỡ lô, với số đơn và độ rộng trung vị khi rê chuột. Bảng CSV ở trên
 tổng hợp cả ba cửa sổ. [Cách chạy Prefect](../../pipeline/README.md#tuỳ-chọn)

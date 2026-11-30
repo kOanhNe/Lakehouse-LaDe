@@ -1,5 +1,6 @@
 
 import pandas as pd
+import pytest
 
 from dashboard import insights
 
@@ -12,13 +13,14 @@ def metrics():
     return pd.DataFrame(rows, columns=["model", "seed", "metric", "value"])
 
 
-def test_paper_insights_use_numbers_from_data():
-    text = " ".join(insights.paper_insights(metrics()))
-    assert "20.7" in text and "33.6" in text and "SPEED" in text
+def test_paper_summary_averages_replicates_in_its_own_table():
+    paper = insights.paper_summary(metrics())
+    assert paper.loc["LightGBM", "mae"] == pytest.approx(20.7)
+    assert paper.loc["SPEED", "acc20"] == pytest.approx(40.7)
 
 
-def test_paper_insights_empty_is_safe():
-    assert insights.paper_insights(pd.DataFrame(columns=["model", "seed", "metric", "value"])) == ["Chưa đủ metric để nhận xét."]
+def test_paper_summary_empty_is_safe():
+    assert insights.paper_summary(pd.DataFrame(columns=["model", "seed", "metric", "value"])).empty
 
 
 def test_spark_baseline_excludes_legacy_paper_reference():
@@ -30,10 +32,43 @@ def test_spark_baseline_excludes_legacy_paper_reference():
     assert insights.spark_baseline_metrics(frame).cohort.tolist() == frame.cohort.iloc[:3].tolist()
 
 
-def test_overview_and_courier_insights():
-    o = pd.Series({"avg_delivery_minutes": 268.0, "median_delivery_minutes": 208.0})
-    h = pd.DataFrame({"accept_hour": [8, 9], "total_orders": [10, 50], "median_delivery_minutes": [100., 300.]})
-    r = pd.DataFrame({"region_id": [1, 2], "late_rate": [.1, .3]})
-    assert len(insights.overview_insights(o, h, r)) == 3
-    c = pd.DataFrame({"total_orders": [1000, 50, 10, 5]})
-    assert any("dưới 100 đơn" in s for s in insights.courier_insights(c))
+def test_late_volume_ranking_preserves_rate_and_breaks_ties():
+    areas = pd.DataFrame({"region_id": [3, 1, 2, 4], "total_orders": [10, 500, 500, 1000],
+                          "late_rate": [.7, .1, .1, None]})
+    ranked = insights.rank_late_orders(areas, "region_id")
+    assert ranked.region_id.tolist() == [1, 2, 3]
+    assert ranked.late_orders_est.tolist() == [50., 50., 7.]
+    assert ranked.late_rate.tolist() == [.1, .1, .7]
+    assert "late_orders_est" not in areas
+
+
+def test_weekly_activity_weights_rates_and_places_sunday_in_the_earlier_week():
+    daily = pd.DataFrame({
+        "order_date": ["2022-09-05", "2022-09-11", "2022-09-12"],
+        "total_orders": [100, 900, 50], "late_rate": [.9, .1, .3],
+    })
+    weekly = insights.weekly_activity(daily)
+    assert weekly.week.dt.strftime("%Y-%m-%d").tolist() == ["2022-09-05", "2022-09-12"]
+    assert weekly.total_orders.tolist() == [1000, 50]
+    assert weekly.late_orders_est.tolist() == [180., 15.]
+    assert weekly.late_rate.tolist() == pytest.approx([.18, .3])
+    assert insights.weekly_activity(daily.iloc[0:0]).empty
+
+
+def test_point_score_window_keeps_seeds_on_the_same_cohort():
+    scores = pd.DataFrame({
+        "variant": ["B", "B", "B", "B"],
+        "evaluation_scope": ["rolling_validation", "rolling_validation", "rolling_validation", "calibration"],
+        "score_start": ["2022-09-01", "2022-09-13", "2022-09-13", "2022-09-13"],
+        "score_end_exclusive": ["2022-09-13", "2022-09-25", "2022-09-25", "2022-09-25"],
+        "n": [100, 80, 80, 80], "seed": [42, 42, 43, 42], "mae": [57., 61., 62., 10.],
+    })
+    selected = insights.point_score_window(scores)
+    assert selected.seed.tolist() == [42, 43]
+    assert selected.mae.tolist() == [61., 62.]
+    assert selected.n.iloc[0] == 80
+    historical = pd.DataFrame({
+        "protocol": ["B", "A-lite", "B", "B"], "split": ["validation", "test", "test", "test"],
+        "seed": [42, 42, 42, 43], "n": [10, 15, 15, 15], "mae": [52., 20., 55., 54.],
+    })
+    pd.testing.assert_frame_equal(insights.point_score_window(historical), historical.iloc[2:])

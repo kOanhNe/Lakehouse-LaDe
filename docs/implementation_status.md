@@ -31,7 +31,7 @@ serving ghi xong và đọc lại thành công. Khi một bước hết lượt 
 
 Dashboard kiểm tra trạng thái trước và sau khi đọc các bảng. Biểu đồ chỉ xuất hiện
 khi lần mới nhất đã hoàn tất và mọi dòng trong các bảng bắt buộc cùng mang mã
-lần chạy đó. Tab Khoảng ETA dùng bảng tùy chọn `eta_interval_metrics` có cùng
+lần chạy đó. Mục ETA lúc nhận dùng bảng tùy chọn `eta_interval_metrics` có cùng
 mã lần chạy. Nếu thất bại, đọc log theo ID Prefect và chạy lại toàn bộ flow.
 
 Các bảng vẫn ghi đè riêng lẻ. Truy vấn trực tiếp Delta, MySQL hoặc Metabase có thể
@@ -55,7 +55,7 @@ Bộ integration cần Spark/Delta, MinIO, MySQL và API Prefect. Nó chạy flo
 CSV mẫu và namespace riêng, tạo lỗi sau khi một bảng serving đã được ghi, xác
 nhận lần lỗi bị ẩn và chạy lại để đối chiếu grain, khóa và mã xuất dữ liệu.
 Lượt đầu bật khoảng ETA để kiểm tra tệp mô hình và bảng MySQL. Lượt phục hồi
-dùng cấu hình mặc định để kiểm tra tab Khoảng ETA bỏ qua bảng thuộc lượt cũ.
+dùng cấu hình mặc định để kiểm tra dashboard bỏ qua bảng khoảng ETA thuộc lượt cũ.
 Một kiểm thử khác dùng kết nối MySQL thật để kiểm tra tranh chấp khóa, nhận biết
 mất kết nối và ghi nhận lần chạy bị gián đoạn.
 
@@ -63,10 +63,10 @@ Kết quả kiểm thử của bản ETA lúc nhận được ghi dưới đây.
 
 | Kiểm tra | Kết quả |
 |---|---|
-| Unit trên Windows, Python 3.12 | 45 đạt. Bỏ qua 7 kiểm thử cần Spark. |
-| Unit trong container Jupyter, `pytest -m "not integration" -q` | 52 đạt, gồm 7 kiểm thử Spark. |
+| Unit trên Windows, Python 3.12 | 47 đạt. Bỏ qua 7 kiểm thử cần Spark. |
+| Unit trong container Jupyter, `pytest -m "not integration" -q` | 54 đạt, gồm 7 kiểm thử Spark. |
 | Notebook 06 với CSV Yantai | Tính tay và tổng lá cây khớp dự đoán điểm. Đơn 1818091 cho cùng kết quả khi dự đoán theo lô và khi nạp mô hình để dự đoán riêng. Cận 80%, hạn P90 và cờ trễ khớp phép tính tay. |
-| Tab Khoảng ETA trong Streamlit | Hiện chỉ số và biểu đồ cỡ lô khi có bảng khoảng ETA. Hiện thông báo khi snapshot thiếu bảng tùy chọn. |
+| Dashboard Streamlit | Bản xem thử từ lượt MySQL hoàn tất hiển thị quy mô, diễn biến theo tuần và vùng cần kiểm tra. Đổi vùng cập nhật biểu đồ chi tiết. Phần ETA hiển thị theo đúng tập chấm và có biểu đồ cỡ lô khi bảng tùy chọn có dữ liệu. |
 | Bước ETA với Spark/Delta | Ghi và đọc được dự đoán, metric validation và mã lần chạy từ Delta cục bộ. Hàm ghi MySQL dùng bộ thay thế để kiểm tra bảng và dòng nhận được. |
 | Integration với Prefect, MinIO và MySQL | 2 đạt trong bộ dịch vụ riêng. Lượt đầu ghi metric khoảng ETA và lưu mô hình. Sau lượt chèn lỗi ghi serving, lượt phục hồi hoàn tất và dashboard bỏ qua bảng khoảng ETA cũ. Kiểm thử khóa MySQL cũng đạt. |
 | Đối soát nguồn Yantai bằng Spark | SHA-256 khớp. 206.062 khóa có nhãn hợp lệ ghép được với đặc trưng Bronze. Ngày cắt 01/10/2022 cho 169.412 nhãn fit và 36.625 đơn thuộc tập chấm. Khi che 25 nhãn xuất hiện muộn, hai đặc trưng `courier_completed_*` trùng trên cả 169.736 truy vấn Bronze trước ngày cắt. |

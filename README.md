@@ -315,7 +315,15 @@ Notebook 06 kiểm tra một đơn thật từ `data/delivery_yt.csv`. Các cell
 
 Sau khi flow Prefect hoàn tất, mở http://localhost:8501 và bấm làm mới nếu trang đang mở.
 
-Dashboard chỉ hiển thị biểu đồ khi lần mới nhất là `COMPLETED` và các bảng bắt buộc có cùng `pipeline_run_id`. Lần đang chạy, thất bại, gián đoạn hoặc thiếu bảng bắt buộc sẽ hiển thị trạng thái. Tab **Khoảng ETA** dùng `eta_interval_metrics` của chính lần chạy hoàn tất để hiển thị độ phủ theo cỡ lô, độ rộng và chất lượng của cờ trễ. Truy vấn MySQL trực tiếp và Metabase đọc bảng tại thời điểm truy vấn.
+Dashboard đi theo ba câu hỏi.
+
+1. **Giao hàng mất bao lâu?** Đọc tổng số đơn đã giao, trung vị, mốc thời lượng của 90% đơn và xu hướng theo tuần nhận.
+2. **Nơi nào tập trung nhiều đơn vượt ngưỡng?** Ưu tiên khu vực theo số đơn vượt ngưỡng ước tính từ sản lượng và tỷ lệ trong MySQL. Chọn vùng để xem diễn biến theo tuần và mở chi tiết theo giờ, shipper khi cần.
+3. **ETA hữu ích đến đâu khi nhận đơn?** Đọc sai số trên đúng tập chấm của Protocol B. Khi có `eta_interval_metrics`, phần này hiển thị độ rộng, độ phủ theo cỡ lô và chất lượng cờ trễ.
+
+Ngưỡng theo dõi vận hành lấy từ `pipeline_run_info.late_threshold_min`. Hạn minh họa của cờ dự báo lấy từ tùy chọn `--eta-intervals`. Protocol P, Spark LR/GBT và tải CSV nằm ở mục **Đối chiếu nghiên cứu và dữ liệu**.
+
+Biểu đồ chỉ hiển thị khi lần mới nhất là `COMPLETED` và các bảng bắt buộc có cùng `pipeline_run_id`. Dữ liệu khoảng ETA cũng cần cùng mã. Lần đang chạy, thất bại, gián đoạn hoặc thiếu bảng bắt buộc hiển thị trạng thái. Truy vấn MySQL trực tiếp và Metabase đọc bảng tại thời điểm truy vấn.
 
 Các Delta table chính:
 
