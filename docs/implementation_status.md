@@ -66,12 +66,12 @@ Kết quả kiểm thử của bản ETA lúc nhận được ghi dưới đây.
 
 | Kiểm tra | Kết quả |
 |---|---|
-| Unit trên Windows, Python 3.12 | 47 đạt. Bỏ qua 8 kiểm thử cần Spark. |
-| Unit trong container Jupyter, `pytest -m "not integration" -q` | 55 đạt, gồm 8 kiểm thử Spark. |
+| Unit trên Windows, Python 3.12 | 50 đạt sau khi cập nhật dashboard. Bỏ qua 8 kiểm thử cần Spark. |
+| Unit trong container Jupyter, `pytest -m "not integration" -q` | 55 đạt, gồm 8 kiểm thử Spark, ở đợt kiểm thử trước. |
 | Notebook 06 với CSV Yantai | Tính tay và tổng lá cây khớp dự đoán điểm. Đơn 1818091 cho cùng kết quả khi dự đoán theo lô và khi nạp mô hình để dự đoán riêng. Cận 80%, hạn P90 và cờ trễ khớp phép tính tay. |
-| Dashboard Streamlit | Đã mở trên Edge với snapshot MySQL hoàn tất và bản xem thử khoảng ETA trên 7.610 đơn ở cửa sổ phát triển cuối. Số đơn, độ phủ theo cỡ lô và cờ minh họa 360 phút hiển thị đúng. Dashboard live báo trạng thái gián đoạn của lượt gần nhất. |
+| Dashboard Streamlit | Đã mở phần ETA trên Edge với hai CSV benchmark thật. Hiển thị số gộp của 24.647 đơn và đủ ba cửa sổ. Kiểm tra với snapshot MySQL mô phỏng xác nhận chi tiết khoảng ETA chỉ đọc bảng cùng mã lượt chạy. |
 | Bước ETA với Spark/Delta | Ghi và đọc được dự đoán, metric validation và mã lần chạy từ Delta cục bộ. Hàm ghi MySQL dùng bộ thay thế để kiểm tra bảng và dòng nhận được. |
-| Integration với Prefect, MinIO và MySQL | 2 đạt trong bộ dịch vụ riêng. Lượt đầu ghi metric khoảng ETA và lưu mô hình. Sau lượt chèn lỗi ghi serving, lượt phục hồi hoàn tất và dashboard bỏ qua bảng khoảng ETA cũ. Kiểm thử khóa MySQL cũng đạt. |
+| Integration với Prefect, MinIO và MySQL | 2 đạt trong bộ dịch vụ riêng ở đợt kiểm thử trước. Lượt đầu ghi metric khoảng ETA và lưu mô hình. Sau lượt chèn lỗi ghi serving, lượt phục hồi hoàn tất và dashboard bỏ qua bảng khoảng ETA cũ. Kiểm thử khóa MySQL cũng đạt. |
 | Đối soát nguồn Yantai bằng Spark | SHA-256 khớp. 206.062 khóa có nhãn hợp lệ ghép được với đặc trưng Bronze. Ngày cắt 01/10/2022 cho 169.412 nhãn fit và 36.625 đơn thuộc tập chấm. Khi che 25 nhãn xuất hiện muộn, hai đặc trưng `courier_completed_*` trùng trên cả 169.736 truy vấn Bronze trước ngày cắt. |
 | Cấu hình và nguồn notebook | Compose, `config/schema.yaml` và các cell định nghĩa hợp lệ. |
 

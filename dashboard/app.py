@@ -1,8 +1,9 @@
-"""A delivery narrative built from one fully published MySQL snapshot."""
+"""Delivery story from a published MySQL snapshot and recorded ETA benchmarks."""
 from __future__ import annotations
 
 from html import escape
 import os
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -20,6 +21,7 @@ TEAL = "#087e78"
 MINT = "#9fcfca"
 AMBER = "#b84f24"
 MUTED = "#587087"
+ETA_REPORTS = Path(__file__).resolve().parents[1] / "reports" / "eta"
 
 STYLE = """
 <style>
@@ -91,8 +93,8 @@ def number(value, decimals=0):
     return f"{float(value):,.{decimals}f}".translate(str.maketrans(",.", ".,"))
 
 
-def percent(value):
-    return "—" if pd.isna(value) else f"{number(value, 1)}%"
+def percent(value, decimals=1):
+    return "—" if pd.isna(value) else f"{number(value, decimals)}%"
 
 
 def duration(value):
@@ -271,6 +273,46 @@ def evaluation_period(row):
 
 def render_predictions(tables):
     st.header("ETA hữu ích đến đâu khi nhận đơn?", anchor="eta")
+    try:
+        summary, windows = insights.eta_benchmark(ETA_REPORTS)
+    except (OSError, ValueError):
+        st.info("Báo cáo benchmark ba cửa sổ hiện chưa sẵn sàng.")
+    else:
+        render_eta_benchmark(summary, windows)
+
+    with st.expander("Kết quả MySQL của lần chạy hiện tại"):
+        render_run_eta(tables)
+
+    st.caption("Cam kết giờ giao với khách cần được đánh giá trên một giai đoạn vận hành độc lập.")
+
+
+def render_eta_benchmark(summary, windows):
+    st.subheader("Kết quả gộp trên ba cửa sổ phát triển")
+    st.caption(f"Benchmark Yantai · Protocol B · {number(summary['n'])} đơn · seed 42 · Hiệu chỉnh cố định theo cửa sổ")
+    a, b, c, d = st.columns(4, gap="small")
+    a.metric("Sai số tuyệt đối trung bình", f"{number(summary.mae, 2)} phút",
+             help="MAE từ mô hình dự báo điểm trên toàn bộ đơn chấm.")
+    b.metric("Độ phủ khoảng 80%", percent(summary.interval_coverage_pct, 2),
+             help="Tỷ lệ thời lượng thực tế nằm giữa hai cận dự đoán.")
+    c.metric("Độ rộng trung vị", duration(summary.median_width_min))
+    d.metric("Giao trong hạn P90", percent(summary.promise_coverage_pct, 2),
+             help="Tỷ lệ đơn giao xong trước hoặc tại hạn P90 đã hiệu chỉnh.")
+
+    rows = pd.DataFrame({
+        "Ngày nhận": windows.apply(evaluation_period, axis=1),
+        "Số đơn": windows["n"].map(number),
+        "MAE (phút)": windows.mae.map(lambda value: number(value, 2)),
+        "Sai số trong 30 phút": windows.acc30_pct.map(lambda value: percent(value, 2)),
+        "Độ phủ khoảng 80%": windows.interval_coverage_pct.map(lambda value: percent(value, 2)),
+        "Giao trong hạn P90": windows.promise_coverage_pct.map(lambda value: percent(value, 2)),
+    })
+    st.dataframe(rows, hide_index=True, width="stretch")
+    missed = windows.interval_coverage_pct.lt(80) & windows.promise_coverage_pct.lt(90)
+    takeaway(f"<strong>{number(missed.sum())} trên {len(windows)} cửa sổ</strong> "
+             "hụt cả hai mốc độ phủ 80% và đúng hạn P90 90%.")
+
+
+def render_run_eta(tables):
     scored = insights.point_score_window(tables["eta_safe_metrics"])
     if scored.empty:
         st.info("Lần chạy này chưa ghi kết quả dự báo điểm.")
@@ -296,25 +338,20 @@ def render_predictions(tables):
         if cards:
             for column, (label, formatted) in zip(st.columns(len(cards), gap="small"), cards):
                 column.metric(label, formatted)
-        if pd.notna(values.acc30_pct):
-            takeaway(f"Nếu nghiệp vụ cần sai số trong 30 phút, "
-                     f"có khoảng <strong>{number(100 - values.acc30_pct)} trên 100 đơn</strong> "
-                     "nằm ngoài khoảng đó trên tập chấm.")
+        st.dataframe(scored, hide_index=True, width="stretch")
 
     intervals = tables.get("eta_interval_metrics")
     summary = intervals.loc[intervals.scope.eq("window")] if intervals is not None and "scope" in intervals else None
     if summary is None or summary.empty:
-        st.caption("Kết quả khoảng ETA xuất hiện ở đây khi lần chạy bật tùy chọn khoảng dự đoán.")
+        st.caption("Chưa có kết quả khoảng ETA khớp với mã lượt chạy này.")
     else:
         render_intervals(intervals, summary.iloc[0])
-
-    with st.expander("Số liệu ETA theo seed"):
-        st.dataframe(scored, hide_index=True, width="stretch")
 
 
 def render_intervals(intervals, summary):
     st.subheader("Mức bất định của dự báo")
-    st.caption(f"{evaluation_period(summary)} · {number(summary['n'])} đơn · seed {number(summary.seed)}")
+    st.caption(f"Cửa sổ phát triển cuối · {evaluation_period(summary)} · "
+               f"{number(summary['n'])} đơn · seed {number(summary.seed)}")
     a, b, c = st.columns(3, gap="small")
     a.metric("Độ phủ khoảng 80%", percent(summary.interval_coverage_pct),
              help="Tỷ lệ thời lượng thực tế nằm giữa hai cận dự đoán.")
@@ -347,7 +384,6 @@ def render_intervals(intervals, summary):
         if pd.notna(summary.late_risk_precision_pct):
             st.write(f"Trong các đơn bị gắn cờ, **{percent(summary.late_risk_precision_pct)}** thực sự quá hạn.")
         st.caption("Cờ bật khi hạn P90 đã hiệu chỉnh vượt hạn minh họa.")
-    st.caption("Để dùng kết quả làm cam kết với khách, cần đánh giá trên một giai đoạn vận hành độc lập.")
 
 
 def render_methods(tables, run):

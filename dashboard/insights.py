@@ -1,5 +1,7 @@
-"""Calculations for the delivery story from a single serving snapshot."""
+"""Calculations for delivery snapshots and the recorded ETA benchmark."""
 from __future__ import annotations
+
+from pathlib import Path
 
 import pandas as pd
 
@@ -39,6 +41,32 @@ def weekly_activity(daily: pd.DataFrame) -> pd.DataFrame:
         late_orders_est=daily.total_orders * daily.late_rate,
     ).groupby("week", as_index=False)[["total_orders", "late_orders_est"]].sum()
     return grouped.assign(late_rate=grouped.late_orders_est / grouped.total_orders.where(grouped.total_orders.gt(0)))
+
+
+def eta_benchmark(directory: Path) -> tuple[pd.Series, pd.DataFrame]:
+    """Join the registered seed-42 reports on their scoring cohorts."""
+    cohort = ["scope", "group", "score_start", "score_end_exclusive", "n"]
+    reports = (
+        ("eta_accept_benchmark_rolling.csv", ["mae", "acc30_pct"]),
+        ("eta_accept_intervals_rolling.csv", ["interval_coverage_pct", "median_width_min", "promise_coverage_pct"]),
+    )
+    selected = []
+    for filename, metrics in reports:
+        report = pd.read_csv(directory / filename, usecols=["variant", "seed", *cohort, *metrics],
+                             dtype={"group": str})
+        match = (report.variant.eq("protocol_b_queue_history") & report.seed.eq(42)
+                 & report.scope.isin(["window", "pooled"]))
+        selected.append(report.loc[match, cohort + metrics])
+
+    paired = selected[0].merge(selected[1], on=cohort, how="outer", indicator=True, validate="one_to_one")
+    expected = {("window", "1"), ("window", "2"), ("window", "3"), ("pooled", "all")}
+    if len(paired) != len(expected) or set(zip(paired.scope, paired.group)) != expected or not paired["_merge"].eq("both").all():
+        raise ValueError("ETA benchmark reports must agree on all three windows and the pooled cohort")
+    windows = paired.loc[paired.scope.eq("window")].sort_values("score_start")
+    summary = paired.loc[paired.scope.eq("pooled")].iloc[0]
+    if windows["n"].sum() != summary["n"]:
+        raise ValueError("Pooled ETA benchmark count must equal the three window counts")
+    return summary, windows
 
 
 def point_score_window(metrics: pd.DataFrame) -> pd.DataFrame:

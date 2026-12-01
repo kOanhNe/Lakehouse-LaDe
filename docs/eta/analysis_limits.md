@@ -256,10 +256,8 @@ dự đoán từng đơn, hiệu chỉnh theo nhóm cần cỡ lô có sẵn t�
 Phép đối chứng giữ ba mô hình phân vị seed 42 và chấm cùng 24.647 đơn.
 Vào đầu mỗi ngày chấm, lấy các đơn nhận trong 7 ngày trước đó, từ nửa
 conformal trở đi, với `delivery_ts` trước đầu ngày. Tính lại hai ngưỡng
-từ các điểm conformal của tập này. Hai mức danh nghĩa vẫn là 80% cho
-khoảng và 90% cho hạn P90. Adaptive conformal inference của Gibbs và
-Candès cập nhật mức α dựa trên các lần dự đoán trước có phủ nhãn hay
-không. [Gibbs và Candès (2021), mục 2](https://proceedings.neurips.cc/paper_files/paper/2021/file/0d441de75945e5acbc865406fc9a2559-Paper.pdf)
+từ các điểm conformal của tập này. Bảng dưới đo **hiệu chỉnh trượt 7 ngày
+với α cố định** ở mức phủ danh nghĩa 80% cho khoảng và 90% cho hạn P90.
 
 | Chỉ số | Cố định theo cửa sổ | Hiệu chỉnh đầu ngày |
 | --- | ---: | ---: |
@@ -276,6 +274,16 @@ cửa sổ giảm từ 6,17 xuống 2,26 điểm. Cửa sổ đầu giảm 0,90 
 đúng hạn P90 gộp xuống dưới mức danh nghĩa 90%. Đây là đánh đổi quan sát
 trên ba cửa sổ phát triển đã dùng để chọn thiết kế. Hiệu chỉnh đầu ngày
 là một lựa chọn trong phép chẩn đoán. Benchmark báo cáo hiệu chỉnh cố định.
+
+Adaptive conformal inference (ACI) là hướng tham khảo cho dữ liệu thay đổi
+theo thời gian. Quy tắc ACI cập nhật α sau khi quan sát kết quả phủ của các
+dự đoán trước. [Gibbs và Candès (2021), mục 2](https://proceedings.neurips.cc/paper_files/paper/2021/file/0d441de75945e5acbc865406fc9a2559-Paper.pdf)
+
+Khi có dữ liệu độc lập, cần chốt quy tắc cố định và trượt 7 ngày trước
+khi xem kết quả. Chấm hai cách trên cùng mã đơn, giờ nhận và nhãn. Ước
+lượng khoảng tin cậy của chênh lệch độ phủ và đúng hạn P90 bằng bootstrap
+ghép cặp theo shipper–ngày, cùng với độ rộng và hạn P90 trung vị. Đoạn
+25/09–31/10 của Yantai đã được xem trong lượt thăm dò trước. [Phạm vi đánh giá](#6-giới-hạn-của-bản-hàng-chờ-và-lịch-sử)
 
 ### Tái lập các phép đối chứng
 
@@ -311,7 +319,8 @@ sau hiệu chỉnh, độ rộng, hạn P90, ba pinball loss và sai lệch trun
 đơn sinh từ `--predictions-output` để so tay lại dự đoán và nhãn.
 [Kết quả từng cửa sổ, lô, vùng, khung giờ và lát thời lượng](../../reports/eta/eta_accept_intervals_rolling.csv) · [Notebook tính tay](../../notebooks/06_eta_accept.ipynb)
 
-Khi bật `--eta-intervals 360` trong Prefect, mục **ETA lúc nhận** hiển thị
-cửa sổ phát triển cuối của chính lần chạy đã hoàn tất. Biểu đồ hiển thị độ
-phủ theo cỡ lô, với số đơn và độ rộng trung vị khi rê chuột. Bảng CSV ở trên
-tổng hợp cả ba cửa sổ. [Cách chạy Prefect](../../pipeline/README.md#tuỳ-chọn)
+Mục **ETA lúc nhận** lấy số gộp và từng cửa sổ seed 42 từ hai CSV benchmark
+điểm và khoảng ETA. Mục **Kết quả MySQL của lần chạy hiện tại** mở chi tiết
+cửa sổ chấm của lượt Prefect. Khi bật `--eta-intervals 360`, chi tiết MySQL
+hiển thị độ phủ theo cỡ lô và cờ trễ nếu bảng khoảng ETA khớp mã lượt chạy.
+[Cách chạy Prefect](../../pipeline/README.md#tuỳ-chọn)

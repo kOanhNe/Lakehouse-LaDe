@@ -277,8 +277,11 @@ Pipeline lưu dự đoán và metric theo các nhánh sau.
 | Tổng hợp vận hành | MySQL `agg_*` và các bảng `dim_*` | Tổng đơn, thời lượng và tỷ lệ trễ lấy từ toàn bộ fact. Số liệu sai số GBT theo shipper/khu vực lấy từ dự đoán test. |
 | Mẫu dự đoán và thông tin lần chạy | MySQL `eta_prediction_sample`, `pipeline_run_info` | Mẫu tối đa 3.000 đơn lấy từ dự đoán Spark trên test để vẽ biểu đồ. `pipeline_run_info` ghi ngày cắt, kích thước tập Spark và ngưỡng tính trễ. |
 
-Dashboard chỉ đọc bộ bảng MySQL của một lần chạy `COMPLETED` có cùng mã lần chạy.
-Báo cáo audit trong `reports/` và các script chạy độc lập là nhánh nghiên cứu.
+Dashboard đọc bộ bảng MySQL của một lần chạy `COMPLETED` có cùng mã lần chạy.
+Phần tổng quan ETA đọc thêm hai báo cáo nghiên cứu `eta_accept_benchmark_rolling.csv`
+và `eta_accept_intervals_rolling.csv` trong `reports/eta`, ghép theo cửa sổ và
+số đơn của `protocol_b_queue_history`, seed 42. Hai báo cáo này cung cấp số
+gộp và bảng ba cửa sổ, còn mục chi tiết MySQL dùng dữ liệu của lượt Prefect.
 Hai biến thể `--variant pit` và `--variant cohort` của `run_paper_protocol` đọc
 CSV để đo độ nhạy ngoại tuyến của Protocol P. `check_courier_avg_leak` dùng
 cùng CSV để kiểm tra đặc trưng lịch sử shipper của baseline Spark. Prefect gọi

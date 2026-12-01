@@ -1,3 +1,4 @@
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -53,6 +54,35 @@ def test_weekly_activity_weights_rates_and_places_sunday_in_the_earlier_week():
     assert weekly.late_orders_est.tolist() == [180., 15.]
     assert weekly.late_rate.tolist() == pytest.approx([.18, .3])
     assert insights.weekly_activity(daily.iloc[0:0]).empty
+
+
+def test_eta_benchmark_reads_pooled_values_and_shows_every_window():
+    directory = Path(__file__).resolve().parents[1] / "reports" / "eta"
+    summary, windows = insights.eta_benchmark(directory)
+    intervals = pd.read_csv(directory / "eta_accept_intervals_rolling.csv")
+    pooled = intervals.loc[intervals.variant.eq("protocol_b_queue_history")
+                           & intervals.seed.eq(42) & intervals.scope.eq("pooled")].iloc[0]
+
+    assert windows.group.tolist() == ["1", "2", "3"]
+    assert summary["n"] == windows["n"].sum() == pooled["n"]
+    for name in ("interval_coverage_pct", "promise_coverage_pct", "median_width_min"):
+        assert summary[name] == pooled[name]
+    assert (windows.interval_coverage_pct.lt(80) & windows.promise_coverage_pct.lt(90)).tolist() == [False, True, False]
+
+
+def test_eta_benchmark_rejects_reports_from_different_scoring_cohorts(tmp_path):
+    directory = Path(__file__).resolve().parents[1] / "reports" / "eta"
+    points = "eta_accept_benchmark_rolling.csv"
+    intervals = "eta_accept_intervals_rolling.csv"
+    (tmp_path / points).write_bytes((directory / points).read_bytes())
+    report = pd.read_csv(directory / intervals)
+    match = (report.variant.eq("protocol_b_queue_history") & report.seed.eq(42)
+             & report.scope.eq("window") & report.group.eq("2"))
+    report.loc[match, "score_start"] = "2022-09-02"
+    report.to_csv(tmp_path / intervals, index=False)
+
+    with pytest.raises(ValueError, match="agree on all three windows"):
+        insights.eta_benchmark(tmp_path)
 
 
 def test_point_score_window_keeps_seeds_on_the_same_cohort():

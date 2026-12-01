@@ -352,6 +352,8 @@ def test_interval_model_round_trips_and_predicts_one_unlabelled_order(write_lade
     new_order = {key: value for key, value in candidate.items() if not key.startswith("accept_gps_")}
     empty_history = predict_order(restored, dict(new_order, order_id="new"), pd.DataFrame())
     assert 0 <= empty_history["lower_80_minutes"] <= empty_history["p50_minutes"] <= empty_history["upper_80_minutes"]
+    with pytest.raises(ValueError, match="accept_ts"):
+        predict_order(restored, dict(candidate, accept_ts=None), history)
 
     def unexpected_features(*_args):
         pytest.fail("Orders before the model cutoff must be rejected before reading history")

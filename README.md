@@ -135,14 +135,14 @@ Quy trình hiện tại:
 
 Kết quả ghi vào `eta_paper_gold` và `eta_paper_metrics_gold`. Đây là kết quả tái lập ngoại tuyến trên cohort 1–120 phút. `spd` dùng cả file, còn `ntodo` và `rank` phụ thuộc nhãn tương lai của các đơn trong cửa sổ. Xem [audit Protocol P](docs/eta/leak_inventory.md#audit-protocol-p) để biết phạm vi diễn giải.
 
-Protocol B ghi vào `eta_safe_gold` và `eta_safe_metrics_gold`. Prefect dùng B + AOI + GPS với hàng chờ và lịch sử gần đây. Bước này chọn nhãn fit và hiệu chỉnh theo thời điểm đã giao rồi công bố điểm trên cửa sổ validation cuối. Dashboard ghi mã biến thể, ngày chấm, MAE, WAPE và ACC@30/60. [Notebook tính tay](notebooks/06_eta_accept.ipynb)
+Protocol B ghi vào `eta_safe_gold` và `eta_safe_metrics_gold`. Prefect dùng B + AOI + GPS với hàng chờ và lịch sử gần đây. Bước này chọn nhãn fit và hiệu chỉnh theo thời điểm đã giao rồi công bố điểm trên cửa sổ validation cuối. Chi tiết MySQL trên dashboard ghi mã biến thể, ngày chấm, MAE, WAPE và ACC@30/60 của lượt chạy. [Notebook tính tay](notebooks/06_eta_accept.ipynb)
 
 Trên 24.647 đơn validation Yantai ở ba cửa sổ liên tiếp, thêm hàng chờ và lịch sử gần đây giảm MAE trung bình qua ba seed từ **109,82** xuống **104,16 phút**, tức **5,66 phút** so với bộ B + AOI + GPS dựng từ sự kiện.
 Mức giảm so với cấu hình lịch sử 109,52 là **5,36 phút**. ACC@30 là **31,88%**.
 Cả ba cửa sổ thuộc tập phát triển đã dùng để chọn đặc trưng.
 Đánh giá độc lập cần giai đoạn chưa dùng trong quá trình chọn mô hình. [Thiết kế và kết quả](docs/eta/training_data_lineage.md#35-so-sánh-rolling-origin-trên-cùng-mã-đơn)
 
-Trong benchmark seed 42, Spark GBT và LightGBM cùng dùng bộ đặc trưng hàng chờ và lịch sử. GBT dừng sớm giữ một cây và đạt MAE 127,41 phút. GBT hiệu chỉnh với 80 cây, step size 0,10 và độ sâu 6 đạt 126,39 phút. LightGBM đạt 103,71 phút. Baseline Spark trong notebook 04 dùng tám cột số cùng AOI và vùng, với 40 cây, step size 0,10 và độ sâu 5. MAE của baseline này lấy từ `ml_metrics` theo từng lần chạy Prefect. [Đối chiếu cấu hình và tập chấm](docs/eta/training_data_lineage.md#đối-chiếu-lightgbm-và-spark)
+Trong benchmark seed 42, Spark LR, Spark GBT và LightGBM chấm cùng 24.647 đơn và dùng chung bộ đặc trưng hàng chờ và lịch sử. Spark LR đạt MAE 129,15 phút. GBT dừng sớm giữ một cây và đạt 127,41 phút. GBT hiệu chỉnh với 80 cây, step size 0,10 và độ sâu 6 đạt 126,39 phút. LightGBM đạt 103,71 phút. Baseline Spark trong notebook 04 dùng tám cột số cùng AOI và vùng, với 40 cây, step size 0,10 và độ sâu 5. MAE của baseline này lấy từ `ml_metrics` theo từng lần chạy Prefect. [Đối chiếu cấu hình và tập chấm](docs/eta/training_data_lineage.md#đối-chiếu-lightgbm-và-spark)
 
 Cách biến CSV Yantai thành các bảng và tập huấn luyện của từng nhánh nằm trong tài liệu nguồn dữ liệu. [Nguồn dữ liệu huấn luyện](docs/eta/training_data_lineage.md)
 
@@ -319,7 +319,7 @@ Dashboard đi theo ba câu hỏi.
 
 1. **Giao hàng mất bao lâu?** Đọc tổng số đơn đã giao, trung vị, mốc thời lượng của 90% đơn và xu hướng theo tuần nhận.
 2. **Nơi nào tập trung nhiều đơn vượt ngưỡng?** Ưu tiên khu vực theo số đơn vượt ngưỡng ước tính từ sản lượng và tỷ lệ trong MySQL. Chọn vùng để xem diễn biến theo tuần và mở chi tiết theo giờ, shipper khi cần.
-3. **ETA hữu ích đến đâu khi nhận đơn?** Đọc sai số trên đúng tập chấm của Protocol B. Khi có `eta_interval_metrics`, phần này hiển thị độ rộng, độ phủ theo cỡ lô và chất lượng cờ trễ.
+3. **ETA hữu ích đến đâu khi nhận đơn?** Xem số gộp và từng cửa sổ phát triển của Protocol B từ báo cáo benchmark seed 42. Mục **Kết quả MySQL của lần chạy hiện tại** cho biết tập chấm và sai số của lượt Prefect. Khi `eta_interval_metrics` khớp mã lượt chạy, mục này có thêm độ phủ theo cỡ lô và chất lượng cờ trễ.
 
 Ngưỡng theo dõi vận hành lấy từ `pipeline_run_info.late_threshold_min`. Hạn minh họa của cờ dự báo lấy từ tùy chọn `--eta-intervals`. Protocol P, Spark LR/GBT và tải CSV nằm ở mục **Đối chiếu nghiên cứu và dữ liệu**.
 
