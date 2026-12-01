@@ -135,6 +135,17 @@ mức dự đoán thấp trên tập này. Chạy lại phép đo bằng lệnh 
 python -m scripts.experiments.run_eta_accept_benchmark --rolling-origin --seed 42 --output debug-logs/eta-benchmark/point-seed42.csv
 ~~~
 
+Lượt rà soát seed 42 báo cáo một phép thử ba đặc trưng liên quan đến tuổi
+đơn cũ nhất còn chờ và số đơn nhận/giao trong 60 phút trước truy vấn. Trên
+cùng mã đơn, thời điểm truy vấn và nhãn, MAE gộp đi từ **103,71** xuống
+**103,57 phút**. Chênh lệch là −0,14 phút, với khoảng tin cậy 95% từ −0,65
+đến +0,38 phút. Riêng cửa sổ 2, MAE tăng từ 104,00 lên 105,17 phút. Mức
+chênh lệch gộp chưa đủ bằng chứng để ưu tiên nhóm đặc trưng này.
+
+Lát lô một đơn chiếm 26,9% số đơn và 39,4% tổng sai số tuyệt đối. Cỡ lô
+được dựng từ toàn bộ đơn cùng shipper và phút nhận, nên lát này dùng để
+mô tả sai số sau khi chấm. [CSV benchmark](../../reports/eta/eta_accept_benchmark_rolling.csv)
+
 ## 7. Khoảng ETA lúc nhận đơn
 
 Thí nghiệm dùng `data/delivery_yt.csv` đã kiểm tra SHA-256 theo `prereg.yaml`,
@@ -240,26 +251,55 @@ dựng sau khi thấy toàn bộ đơn cùng shipper và phút nhận trong CSV.
 dự đoán từng đơn, hiệu chỉnh theo nhóm cần cỡ lô có sẵn tại lúc dự đoán.
 [Conformal có điều kiện theo nhóm](https://proceedings.mlr.press/v25/vovk12/vovk12.pdf)
 
-### Tái lập đối chứng nhãn muộn và Mondrian
+### Hiệu chỉnh lại mỗi ngày
+
+Phép đối chứng giữ ba mô hình phân vị seed 42 và chấm cùng 24.647 đơn.
+Vào đầu mỗi ngày chấm, lấy các đơn nhận trong 7 ngày trước đó, từ nửa
+conformal trở đi, với `delivery_ts` trước đầu ngày. Tính lại hai ngưỡng
+từ các điểm conformal của tập này. Hai mức danh nghĩa vẫn là 80% cho
+khoảng và 90% cho hạn P90. Adaptive conformal inference của Gibbs và
+Candès cập nhật mức α dựa trên các lần dự đoán trước có phủ nhãn hay
+không. [Gibbs và Candès (2021), mục 2](https://proceedings.neurips.cc/paper_files/paper/2021/file/0d441de75945e5acbc865406fc9a2559-Paper.pdf)
+
+| Chỉ số | Cố định theo cửa sổ | Hiệu chỉnh đầu ngày |
+| --- | ---: | ---: |
+| Độ phủ 19–31/08 | 80,50% | 79,60% |
+| Độ phủ 01–12/09 | 76,49% | 78,99% |
+| Độ phủ 13–24/09 | 82,65% | 81,25% |
+| Độ phủ gộp | 79,80% | 79,90% |
+| Độ rộng trung vị (phút) | 247,00 | 247,98 |
+| Hạn P90 trung vị (phút) | 391,88 | 384,07 |
+| Tỷ lệ đúng hạn P90 gộp | 90,59% | 89,88% |
+
+Độ phủ ở cửa sổ yếu nhất tăng 2,50 điểm phần trăm và chênh lệch giữa các
+cửa sổ giảm từ 6,17 xuống 2,26 điểm. Cửa sổ đầu giảm 0,90 điểm và tỷ lệ
+đúng hạn P90 gộp xuống dưới mức danh nghĩa 90%. Đây là đánh đổi quan sát
+trên ba cửa sổ phát triển đã dùng để chọn thiết kế. Hiệu chỉnh đầu ngày
+là một lựa chọn trong phép chẩn đoán. Benchmark báo cáo hiệu chỉnh cố định.
+
+### Tái lập các phép đối chứng
 
 ~~~powershell
 python -m scripts.experiments.diagnose_interval_drift
 ~~~
 
 Lệnh kiểm tra SHA-256 của `data/delivery_yt.csv`, rồi fit lại ba phân vị
-với seed 42 trên đúng các cửa sổ phát triển. CSV có ba dòng
-`late_calibration_labels` theo cửa sổ và ba dòng `mondrian_batch` theo cỡ
-lô. Mỗi dòng ghi chỉ số trước và sau đối chứng. `baseline_*` dùng nhãn
-đã có và hiệu chỉnh chung. Trong đối chứng nhãn muộn, `alternative_*` thêm
-nhãn vào nửa conformal. Trong đối chứng Mondrian, chỉ nhãn đã có ở mỗi
-nhóm lô được dùng để tính ngưỡng riêng. Hạng 80% của điểm trên tập chấm
-(`score_interval_q80_min`) chỉ là số đối soát. Các trung vị theo lô tính
-trên toàn bộ đơn chấm thuộc nhóm qua ba cửa sổ.
+với seed 42 trên đúng các cửa sổ phát triển. `baseline_*` dùng nhãn đã có
+và hiệu chỉnh chung. Các dòng `late_calibration_labels` thêm nhãn vào nửa
+conformal trong đối chứng hồi cứu. `score_interval_q80_min` ghi hạng 80%
+của điểm trên tập chấm để đối soát. Các dòng `mondrian_batch` tính ngưỡng
+riêng theo nhãn đã có của từng nhóm lô. Các dòng `daily_calibration` báo
+cáo từng cửa sổ và dòng `all` dùng toàn bộ đơn chấm. Trung vị theo lô và
+trung vị gộp được tính trực tiếp theo đơn.
 [Script tái lập](../../scripts/experiments/diagnose_interval_drift.py) · [CSV đối chứng](../../reports/eta/eta_accept_interval_diagnostics.csv)
 
 Kết quả phù hợp để demo độ bất định và quy tắc gắn cờ theo hạn giao.
 Đánh giá khả năng hứa hạn giao với khách cần một holdout
-theo thời gian và dữ liệu vận hành độc lập. [Giới hạn của holdout Yantai](#6-giới-hạn-của-bản-hàng-chờ-và-lịch-sử)
+theo thời gian và dữ liệu vận hành độc lập. Cần ghi dự đoán ngay lúc nhận
+đơn và lấy hạn đã cam kết từ hệ thống vận hành để chấm trễ. CSV Yantai
+cung cấp thời điểm nhận và giao thực tế, với 360 phút dùng làm hạn minh
+họa trong benchmark. So cờ trễ với mốc vùng–giờ trên cùng số đơn có thể
+theo dõi. [Giới hạn của holdout Yantai](#6-giới-hạn-của-bản-hàng-chờ-và-lịch-sử)
 
 ~~~powershell
 python -m scripts.experiments.run_eta_accept_benchmark --intervals --seeds 42 43 44 --deadline-minutes 360 --predictions-output reports/eta/eta_predictions_intervals.csv

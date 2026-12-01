@@ -409,8 +409,32 @@ def test_interval_diagnosis_restores_labels_only_in_the_counterfactual(tmp_path,
     assert (late.baseline_interval_offset_min, late.alternative_interval_offset_min, late.score_interval_q80_min) == (6., 7., 8.)
     assert (late.baseline_interval_coverage_pct, late.alternative_interval_coverage_pct) == (50., 75.)
 
+    daily = report.loc[report.experiment.eq("daily_calibration")].set_index("group")
+    assert daily.index.tolist() == ["1", "all"]
+    assert (daily.n == len(scored)).all()
+    assert (daily.baseline_interval_coverage_pct == daily.alternative_interval_coverage_pct).all()
+
     batches = report.loc[report.experiment.eq("mondrian_batch")].set_index("group")
     single = batches.loc["1"]
     assert single.n == batches.loc["2-3", "n"] == 6
     assert (single.baseline_interval_coverage_pct, single.alternative_interval_coverage_pct) == (0., 50.)
     assert (single.baseline_median_width_min, single.alternative_median_width_min) == (22., 24.)
+
+
+def test_daily_interval_diagnosis_filters_by_acceptance_window_and_label_cutoff():
+    rows = pd.DataFrame([
+        ("expired", "2022-06-01 23:59", 600),
+        *((f"ready-{index}", "2022-06-03 08:00", 40) for index in range(9)),
+        ("midnight-label", "2022-06-08 23:00", 60),
+        ("first-score", "2022-06-09 08:00", 150),
+        ("second-score", "2022-06-10 08:00", 500),
+    ], columns=["order_id", "query_ts", TARGET])
+    rows["query_ts"] = pd.to_datetime(rows.query_ts)
+    orders = rows.assign(delivery_ts=rows.query_ts + pd.to_timedelta(rows[TARGET], unit="min")).set_index("order_id")
+    quantiles = np.tile([20., 25., 30.], (len(rows), 1))
+
+    outcomes = diagnosis.daily_interval_outcomes(rows, quantiles, orders, pd.Timestamp("2022-06-09"))
+
+    # The midnight label arrives too late for the first day. Both it and the first scored order are known on day two.
+    assert outcomes.promise_min.tolist() == [40., 150.]
+    assert outcomes.width_min.tolist() == [30., 60.]

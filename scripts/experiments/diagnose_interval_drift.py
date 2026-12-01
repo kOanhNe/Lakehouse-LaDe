@@ -1,4 +1,4 @@
-"""Reproduce the late-label and Mondrian probes on the registered development windows."""
+"""Reproduce interval calibration probes on the registered development windows."""
 from __future__ import annotations
 
 import argparse
@@ -44,13 +44,36 @@ def compare_outcomes(baseline: pd.DataFrame, alternative: pd.DataFrame) -> dict:
     return result
 
 
+def daily_interval_outcomes(
+    evaluation: pd.DataFrame,
+    quantiles: np.ndarray,
+    orders: pd.DataFrame,
+    score_start: pd.Timestamp,
+) -> pd.DataFrame:
+    """Recalibrate at each scoring midnight using the preceding seven days of observed labels."""
+    query_days = evaluation.query_ts.dt.normalize()
+    score_days = query_days[query_days.ge(score_start)].drop_duplicates().sort_values()
+    lookback = pd.Timedelta(days=7)
+    outcomes = []
+    for day in score_days:
+        recent = query_days.ge(day - lookback) & query_days.lt(day)
+        available = labels_available_before(evaluation.loc[recent], orders, day)
+        calibration_positions = evaluation.index.get_indexer(available.index)
+        adjustment = EtaIntervalCalibration.fit(available[TARGET], quantiles[calibration_positions])
+        scored = query_days.eq(day)
+        outcomes.append(interval_outcomes(
+            evaluation.loc[scored, TARGET].to_numpy(), quantiles[scored.to_numpy()], adjustment,
+        ))
+    return pd.concat(outcomes, ignore_index=True)
+
+
 def run(source: Path, output: Path) -> None:
     if source.resolve() == output.resolve():
         raise ValueError("Output path must differ from the source CSV")
     _, orders, samples = load_benchmark_samples(source)
     observed = attach_observed_context(samples, orders.reset_index())
     features = OBSERVED_ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]
-    results, batch_pairs = [], defaultdict(list)
+    results, daily_pairs, batch_pairs = [], [], defaultdict(list)
 
     for fold, (train, validation, scored) in enumerate(rolling_origin_rows(observed, orders), 1):
         early_stopping, calibration = split_interval_calibration(validation, orders)
@@ -86,6 +109,14 @@ def run(source: Path, output: Path) -> None:
             **compare_outcomes(baseline_rows, restored_rows),
         })
 
+        daily_rows = daily_interval_outcomes(evaluation, predictions, orders, score_start)
+        daily_pairs.append((baseline_rows, daily_rows))
+        results.append({
+            "experiment": "daily_calibration", "group": str(fold), "seed": SEED,
+            "conformal_start": conformal_start.date(), "score_start": score_start.date(),
+            **compare_outcomes(baseline_rows, daily_rows),
+        })
+
         calibration_groups = accept_slice_indices(calibration)["batch_size"]
         for group, positions in accept_slice_indices(scored)["batch_size"].items():
             if group not in calibration_groups:
@@ -101,6 +132,11 @@ def run(source: Path, output: Path) -> None:
             "experiment": "mondrian_batch", "group": group, "seed": SEED,
             **compare_outcomes(pd.concat(baseline), pd.concat(alternative)),
         })
+    fixed_by_window, daily_by_window = zip(*daily_pairs)
+    results.append({
+        "experiment": "daily_calibration", "group": "all", "seed": SEED,
+        **compare_outcomes(pd.concat(fixed_by_window), pd.concat(daily_by_window)),
+    })
     write_report(results, output)
 
 
