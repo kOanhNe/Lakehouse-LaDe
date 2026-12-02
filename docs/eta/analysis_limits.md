@@ -444,3 +444,48 @@ cửa sổ. Nếu cả hai đạt, chuyển từ P50 sang P90 khi cận trên c�
 P50 trừ P90 nhỏ hơn 0. Nếu cả hai hụt, chọn mốc AOI. Giới hạn 360 phút
 mang tính minh họa trong mô phỏng hồi cứu. Thử ở ca vận hành cần trạng
 thái đơn, hạn giao và giới hạn theo dõi thực tế. [Cấu hình replay](../../config/prereg-addendum-dispatch-cq.yaml)
+
+### Kết quả mô phỏng theo ca
+
+Ba cửa sổ có **124.329 đơn đủ điều kiện**, 111 điểm quyết định trong 37
+ngày. Mỗi luật chọn cùng **24.910 lượt theo dõi**. Trong tập đủ điều kiện,
+22.144 đơn giao hơn 360 phút kể từ lúc nhận.
+
+| Phạm vi | Lượt theo dõi | Precision P50 | Precision P90 cố định | Precision AOI |
+| --- | ---: | ---: | ---: | ---: |
+| Gộp | 24.910 | 38,64% | **39,90%** | 36,04% |
+| 10:00 | 7.392 | **67,70%** | 63,30% | 59,27% |
+| 15:00 | 12.912 | 29,84% | **33,10%** | 28,76% |
+| 17:00 | 4.606 | 16,67% | **21,39%** | 19,15% |
+
+Theo tiêu chí đã khóa, chọn **P90 cho mô phỏng gộp**. P90 cao hơn AOI ở
+cả ba cửa sổ, với chênh precision gộp **+3,86 điểm phần trăm** và KTC 95%
+**[+3,34; +4,39]**. P50 cao hơn AOI +2,60 điểm, KTC [+2,06; +3,19], nên
+cận dưới hụt ngưỡng +3. Chênh P50 trừ P90 là −1,26 điểm, KTC
+[−1,87; −0,62]. P90 chọn được 9.938 đơn vượt mốc so với 8.977 của AOI,
+tăng 961 đơn ở cùng ngân sách theo dõi. Recall tương ứng là 44,88% và
+40,54%. [CSV kết quả theo cửa sổ và giờ](../../reports/eta/eta_dispatch_replay_chongqing.csv)
+
+Lượt 10:00 ưu thế nghiêng về P50. Ở 17:00, precision P50 thấp hơn cả AOI.
+Các lát theo giờ cho thấy sức phân loại thay đổi theo thời điểm. Tiêu chí
+đã khóa chọn một luật cho toàn bộ ca dựa trên số gộp. Khi đối chiếu
+86.451 khóa đơn và thời điểm nhận chung với phép chấm ở mục 8, hạn P90
+hiệu chỉnh trùng từng giá trị. Mô phỏng đếm đơn vượt mốc được chọn vào
+danh sách. Hiệu quả can thiệp cần kết quả từ điều phối thực tế.
+
+### Tái lập replay
+
+Dùng PyArrow để đọc tệp Chongqing đã xác minh ở mục 8. Mốc
+`eta-dispatch-cq-v1` chốt mã, lịch và tiêu chí tại `857ff38` trước khi chấm.
+Bước `prepare` dựng dữ liệu cho ba cửa sổ. Mỗi lệnh `fit` chạy một cửa sổ
+trong tiến trình riêng và lưu dự đoán theo đơn ở thư mục làm việc. Sau
+khi cả ba lệnh hoàn tất, `summarize` xuất bảng tổng hợp.
+
+~~~powershell
+$replay = "debug-logs/eta-dispatch-cq-luot-moi"
+python -m scripts.experiments.run_eta_dispatch_replay --work-dir $replay prepare --source debug-logs/eta-calibration-cq/delivery_cq.parquet
+python -m scripts.experiments.run_eta_dispatch_replay --work-dir $replay fit --window 1
+python -m scripts.experiments.run_eta_dispatch_replay --work-dir $replay fit --window 2
+python -m scripts.experiments.run_eta_dispatch_replay --work-dir $replay fit --window 3
+python -m scripts.experiments.run_eta_dispatch_replay --work-dir $replay summarize --output debug-logs/eta-dispatch-cq-replication.csv
+~~~

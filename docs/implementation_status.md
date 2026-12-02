@@ -66,7 +66,7 @@ Kết quả kiểm thử của bản ETA lúc nhận được ghi dưới đây.
 
 | Kiểm tra | Kết quả |
 |---|---|
-| Unit trên Windows, Python 3.12 | 52 đạt, gồm phép kiểm tra bootstrap ghép cặp và tiêu chí chọn luật hiệu chỉnh. Bỏ qua 8 kiểm thử cần Spark. |
+| Unit trên Windows, Python 3.12 | 55 đạt, gồm kiểm tra mốc giờ, ngân sách chọn đơn và tiêu chí của replay điều phối. Bỏ qua 8 kiểm thử cần Spark. |
 | Unit trong container Jupyter, `pytest -m "not integration" -q` | 55 đạt, gồm 8 kiểm thử Spark, ở đợt kiểm thử trước. |
 | Notebook 06 với CSV Yantai | Tính tay và tổng lá cây khớp dự đoán điểm. Đơn 1818091 cho cùng kết quả khi dự đoán theo lô và khi nạp mô hình để dự đoán riêng. Cận 80%, hạn P90 và cờ trễ khớp phép tính tay. |
 | Dashboard Streamlit | Đã mở phần ETA trên Edge với hai CSV benchmark thật. Kiểm tra số gộp, bảng ba cửa sổ, khoảng tin cậy, mốc vùng–giờ và hạn P90 tính từ lúc nhận. AppTest dùng snapshot MySQL mô phỏng để kiểm tra chi tiết của bảng cùng mã và khác mã lượt chạy. |
