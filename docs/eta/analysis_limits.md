@@ -359,7 +359,7 @@ trên chính Chongqing. Thuật toán được huấn luyện lại theo thời 
 lịch sử Chongqing để kiểm tra khả năng chuyển sang thành phố khác của
 **luật hiệu chỉnh**. [Nguồn LaDe-D](https://huggingface.co/datasets/Cainiao-AI/LaDe-D/tree/main/data) · [Cấu hình đối chứng](../../config/prereg-addendum-interval-cq.yaml)
 
-Trước khi chấm, tag local `eta-calibration-cq-v1` chốt mã và tiêu chí tại
+Trước khi chấm, tag `eta-calibration-cq-v1` chốt mã và tiêu chí tại
 commit `67be266`. Mỗi cửa sổ cần ít nhất 5.000 đơn và 500 cụm shipper–ngày.
 Script ghép cùng mã đơn, giờ nhận và nhãn với vector phân vị từ cùng lượt
 fit. Luật trượt cập nhật mỗi ngày từ đơn nhận trong 7 ngày trước có nhãn
@@ -374,9 +374,27 @@ Luật trượt được chọn khi đồng thời đạt bốn điều kiện.
 3. Tỷ lệ trong hạn P90 ở cửa sổ yếu nhất đạt ít nhất mức của cửa sổ yếu nhất theo luật cố định.
 4. Độ rộng khoảng và hạn P90 trung vị cùng nằm trong 105% giá trị tương ứng của luật cố định.
 
-Lần chạy xác nhận ba cửa sổ đủ cỡ mẫu, với 29.775, 36.735 và 42.354 đơn.
-Windows báo thiếu bộ nhớ ảo khi huấn luyện cửa sổ cuối. Quyết định theo
-bốn tiêu chí cần kết quả gộp từ cả ba cửa sổ.
+### Kết quả Chongqing
+
+Lượt đầu đã in kết quả cửa sổ 1 và 2 trước khi Windows báo thiếu bộ nhớ
+ảo ở cửa sổ 3. Lượt hoàn chỉnh lưu tập đầu vào và chạy mỗi cửa sổ trong
+một tiến trình riêng với mã và tiêu chí của tag. Kết quả cửa sổ 1 và 2
+khớp số đã thấy ở lượt đầu theo độ chính xác của log. Ba cửa sổ có
+29.775, 36.735 và 42.354 đơn, tổng cộng 108.864 đơn và 13.384 cụm
+shipper–ngày.
+
+| Tiêu chí đã khóa | Cố định | Trượt 7 ngày | Kết quả của luật trượt |
+| --- | ---: | ---: | --- |
+| Độ lệch tuyệt đối trung bình khỏi 90% (điểm phần trăm) | 0,77 | 0,94 | Hụt. Chênh +0,17, KTC 95% [−0,07; +0,27] |
+| Tỷ lệ trong hạn P90 gộp | 89,33% | 89,06% | Hụt ngưỡng 89,5% |
+| Tỷ lệ trong hạn P90 ở cửa sổ yếu nhất | 88,49% | 88,76% | Đạt |
+| Độ rộng khoảng và hạn P90 trung vị (phút) | 280,64 và 349,49 | 283,02 và 345,95 | Đạt cả hai giới hạn 105% |
+
+Chọn **hiệu chỉnh cố định** theo đủ bốn tiêu chí. Hiệu chỉnh trượt tăng
+độ phủ khoảng 80% gộp từ 78,40% lên 78,93%, chênh +0,53 điểm phần trăm
+với KTC 95% [0,48; 0,59]. Tỷ lệ trong hạn P90 gộp giảm 0,28 điểm, KTC
+95% [−0,33; −0,23]. Phép chọn phản ánh dữ liệu lịch sử Chongqing. Đánh
+giá cam kết với khách vẫn cần dữ liệu và hạn giao thực tế. [CSV Chongqing](../../reports/eta/eta_accept_calibration_chongqing.csv)
 
 ### Tái lập phép chấm
 
