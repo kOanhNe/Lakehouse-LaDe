@@ -49,11 +49,13 @@ def daily_interval_outcomes(
     quantiles: np.ndarray,
     orders: pd.DataFrame,
     score_start: pd.Timestamp,
+    *,
+    lookback_days: int = 7,
 ) -> pd.DataFrame:
     """Recalibrate at each scoring midnight using the preceding seven days of observed labels."""
     query_days = evaluation.query_ts.dt.normalize()
     score_days = query_days[query_days.ge(score_start)].drop_duplicates().sort_values()
-    lookback = pd.Timedelta(days=7)
+    lookback = pd.Timedelta(days=lookback_days)
     outcomes = []
     for day in score_days:
         recent = query_days.ge(day - lookback) & query_days.lt(day)
@@ -61,10 +63,26 @@ def daily_interval_outcomes(
         calibration_positions = evaluation.index.get_indexer(available.index)
         adjustment = EtaIntervalCalibration.fit(available[TARGET], quantiles[calibration_positions])
         scored = query_days.eq(day)
-        outcomes.append(interval_outcomes(
+        rows = interval_outcomes(
             evaluation.loc[scored, TARGET].to_numpy(), quantiles[scored.to_numpy()], adjustment,
-        ))
-    return pd.concat(outcomes, ignore_index=True)
+        )
+        outcomes.append(rows.set_axis(evaluation.index[scored]))
+    return pd.concat(outcomes, verify_integrity=True)
+
+
+def fit_window_quantiles(observed, orders, train, validation, scored, *, seed=SEED):
+    """Fit one shared quantile model set and predict the calibration pool and score rows."""
+    early_stopping, calibration = split_interval_calibration(validation, orders)
+    conformal_start = calibration.query_ts.min().normalize()
+    score_start = scored.query_ts.min().normalize()
+    all_calibration = observed.loc[observed.query_ts.ge(conformal_start) & observed.query_ts.lt(score_start)]
+    if not labels_available_before(all_calibration, orders, score_start).index.equals(calibration.index):
+        raise ValueError(f"Calibration dates do not reproduce the labels available at {score_start.date()}")
+    evaluation = pd.concat([all_calibration, scored], verify_integrity=True)
+    features = OBSERVED_ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]
+    models = fit_interval_quantiles(train, early_stopping, features, seed)
+    predictions = np.column_stack([model.predict(evaluation) for model in models])
+    return calibration, evaluation, predictions
 
 
 def run(source: Path, output: Path) -> None:
@@ -72,21 +90,14 @@ def run(source: Path, output: Path) -> None:
         raise ValueError("Output path must differ from the source CSV")
     _, orders, samples = load_benchmark_samples(source)
     observed = attach_observed_context(samples, orders.reset_index())
-    features = OBSERVED_ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]
     results, daily_pairs, batch_pairs = [], [], defaultdict(list)
 
     for fold, (train, validation, scored) in enumerate(rolling_origin_rows(observed, orders), 1):
-        early_stopping, calibration = split_interval_calibration(validation, orders)
-        conformal_start = calibration.query_ts.min().normalize()
         score_start = scored.query_ts.min().normalize()
-        all_calibration = observed.loc[observed.query_ts.ge(conformal_start) & observed.query_ts.lt(score_start)]
-        if not labels_available_before(all_calibration, orders, score_start).index.equals(calibration.index):
-            raise ValueError(f"Calibration dates do not reproduce the available labels in window {fold}")
-
         print(f"Window {fold} from {score_start.date()} | fit={len(train)} score={len(scored)}", flush=True)
-        evaluation = pd.concat([all_calibration, scored], verify_integrity=True)
-        models = fit_interval_quantiles(train, early_stopping, features, SEED)
-        predictions = np.column_stack([model.predict(evaluation) for model in models])
+        calibration, evaluation, predictions = fit_window_quantiles(observed, orders, train, validation, scored)
+        conformal_start = calibration.query_ts.min().normalize()
+        all_calibration = evaluation.iloc[:-len(scored)]
         all_q, score_q = predictions[:len(all_calibration)], predictions[len(all_calibration):]
         available_q = all_q[all_calibration.index.isin(calibration.index)]
         actual = scored[TARGET].to_numpy()

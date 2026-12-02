@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scripts.experiments import compare_eta_calibration as comparison
 from scripts.experiments import diagnose_interval_drift as diagnosis
 from scripts.experiments import run_eta_accept_benchmark as benchmark
 from eta import intervals as eta_intervals
@@ -440,3 +441,28 @@ def test_daily_interval_diagnosis_filters_by_acceptance_window_and_label_cutoff(
     # The midnight label arrives too late for the first day. Both it and the first scored order are known on day two.
     assert outcomes.promise_min.tolist() == [40., 150.]
     assert outcomes.width_min.tolist() == [30., 60.]
+
+
+def test_paired_calibration_resamples_the_same_clusters_for_both_rules():
+    rows = pd.DataFrame({"cluster": ["a", "a", "b"], "fixed_covered": [True, False, True],
+                         "fixed_on_time": [True, True, False]})
+    rows = rows.assign(daily_covered=rows.fixed_covered, daily_on_time=rows.fixed_on_time)
+    result = comparison.paired_calibration_statistics([rows], n_boot=30, seed=42)
+    assert result["clusters"] == 2
+    for metric in ("interval_coverage", "promise_coverage", "interval_deviation", "promise_deviation"):
+        key = f"{metric}_delta_pp"
+        assert result[key] == result[f"{key}_ci95_low"] == result[f"{key}_ci95_high"] == 0.
+
+
+def test_calibration_selection_requires_all_preregistered_criteria():
+    thresholds = {"max_p90_deviation_difference_pp": -0.5, "max_p90_deviation_ci95_upper_pp": 0.,
+                  "min_p90_coverage_pct": 89.5, "min_weakest_window_difference_pp": 0.,
+                  "max_median_duration_ratio": 1.05}
+    summary = {"promise_deviation_delta_pp": -0.5, "promise_deviation_delta_pp_ci95_high": -0.01,
+               "alternative_promise_coverage_pct": 89.5, "baseline_median_width_min": 100.,
+               "alternative_median_width_min": 105., "baseline_median_promise_min": 200.,
+               "alternative_median_promise_min": 210.}
+    windows = [{"baseline_promise_coverage_pct": 88., "alternative_promise_coverage_pct": 88.}]
+    assert comparison.selection_result(summary, windows, thresholds)["selected"] == "daily"
+    assert comparison.selection_result(dict(summary, alternative_promise_coverage_pct=89.49), windows,
+                                       thresholds)["selected"] == "fixed"

@@ -1,0 +1,20 @@
+version: eta-calibration-cq-v1
+status: rules_locked_before_chongqing_scoring
+source_prereg: config/prereg.yaml
+data:
+  city: Chongqing
+  source: https://huggingface.co/datasets/Cainiao-AI/LaDe-D/resolve/e1f85a3339848b9eb606ce543fcaaba3f4be1893/data/delivery_cq-00000-of-00001-465887add76aeabc.parquet
+  sha256: ea503be5d475aa9a3ceb27f09ce6f910f48a02e78122428fbb4f9c724820323b
+calibration:
+  fixed: per_score_window
+  daily_lookback_days: 7
+  model_seed: 42
+minimum_per_window:
+  orders: 5000
+  courier_days: 500
+selection:
+  max_p90_deviation_difference_pp: -0.5
+  max_p90_deviation_ci95_upper_pp: 0.0
+  min_p90_coverage_pct: 89.5
+  min_weakest_window_difference_pp: 0.0
+  max_median_duration_ratio: 1.05
