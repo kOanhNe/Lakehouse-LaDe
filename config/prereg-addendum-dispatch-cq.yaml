@@ -1,0 +1,7 @@
+version: eta-dispatch-cq-v1
+status: rules_locked_before_dispatch_scoring
+calibration_study: config/prereg-addendum-interval-cq.yaml
+decision_hours: [10, 15, 17]
+deadline_minutes: 360
+review_fraction: 0.20
+minimum_precision_gain_pp: 3.0

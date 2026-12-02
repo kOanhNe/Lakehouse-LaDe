@@ -9,6 +9,7 @@ import pytest
 from scripts.experiments import compare_eta_calibration as comparison
 from scripts.experiments import diagnose_interval_drift as diagnosis
 from scripts.experiments import run_eta_accept_benchmark as benchmark
+from scripts.experiments import run_eta_dispatch_replay as dispatch
 from eta import intervals as eta_intervals
 from eta import model as eta_model
 from eta.dataset import (
@@ -466,3 +467,39 @@ def test_calibration_selection_requires_all_preregistered_criteria():
     assert comparison.selection_result(summary, windows, thresholds)["selected"] == "daily"
     assert comparison.selection_result(dict(summary, alternative_promise_coverage_pct=89.49), windows,
                                        thresholds)["selected"] == "fixed"
+
+
+def test_dispatch_uses_first_decision_and_excludes_closed_and_already_late_orders():
+    rows = pd.DataFrame({
+        "order_id": ["at_deadline", "closed", "at_cutoff", "afternoon", "overnight"],
+        "query_ts": pd.to_datetime(["2022-09-01 04:00", "2022-09-01 08:00", "2022-09-01 10:00",
+                                    "2022-09-01 14:00", "2022-09-01 17:01"]),
+        "delivery_ts": pd.to_datetime(["2022-09-01 10:01", "2022-09-01 10:00", "2022-09-01 18:00",
+                                       "2022-09-01 18:00", "2022-09-02 12:00"]),
+    })
+    eligible = dispatch.eligible_orders(rows, [10, 15, 17], 360)
+    assert eligible.order_id.tolist() == ["at_cutoff", "afternoon"]
+    assert eligible.decision_ts.dt.hour.tolist() == [10, 15]
+
+
+def test_dispatch_equal_budget_with_deterministic_ties_and_paired_days():
+    rows = pd.DataFrame({
+        "order_id": ["c", "b", "a", "d"], "window": 1,
+        "query_ts": pd.to_datetime(["2022-09-01 08:00", "2022-09-01 08:00", "2022-09-01 08:00",
+                                    "2022-09-02 08:00"]),
+        "decision_ts": pd.to_datetime(["2022-09-01 10:00"] * 3 + ["2022-09-02 10:00"]),
+        "late": [False, False, True, True], "p50": [5, 5, 5, 5], "p90": [5, 5, 5, 5], "aoi": [5, 5, 5, 5],
+    })
+    counts = dispatch.decision_counts(rows, .2)
+    assert counts.reviewed_n.tolist() == counts.p50_hits.tolist() == counts.p90_hits.tolist() == counts.aoi_hits.tolist() == [1, 1]
+    bootstrap = dispatch.paired_intervals(counts, n_boot=30, seed=42)
+    assert bootstrap["days"] == 2
+    assert bootstrap["p50_minus_aoi_pp"] == bootstrap["p50_minus_p90_pp_ci95_high"] == 0
+
+
+def test_dispatch_does_not_switch_to_p90_on_an_inconclusive_comparison():
+    windows = [{"p50_hits": 100, "p90_hits": 102, "aoi_hits": 90}]
+    summary = {"p50_minus_aoi_pp_ci95_low": 4., "p90_minus_aoi_pp_ci95_low": 4., "p50_minus_p90_pp_ci95_high": 1.}
+    assert dispatch.selection(summary, windows, 3.) == "p50"
+    assert dispatch.selection(dict(summary, p50_minus_p90_pp_ci95_high=-1.), windows, 3.) == "p90"
+    assert dispatch.selection(dict(summary, p50_minus_aoi_pp_ci95_low=2., p90_minus_aoi_pp_ci95_low=2.), windows, 3.) == "aoi"

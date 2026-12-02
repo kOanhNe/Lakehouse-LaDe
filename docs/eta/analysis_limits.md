@@ -378,7 +378,8 @@ Luật trượt được chọn khi đồng thời đạt bốn điều kiện.
 
 Lượt đầu đã in kết quả cửa sổ 1 và 2 trước khi Windows báo thiếu bộ nhớ
 ảo ở cửa sổ 3. Lượt hoàn chỉnh lưu tập đầu vào và chạy mỗi cửa sổ trong
-một tiến trình riêng với mã và tiêu chí của tag. Kết quả cửa sổ 1 và 2
+một tiến trình riêng với mã và tiêu chí của tag. Khi bootstrap, các kết
+quả được đưa vào theo thứ tự cửa sổ 1, 2, 3. Kết quả cửa sổ 1 và 2
 khớp số đã thấy ở lượt đầu theo độ chính xác của log. Ba cửa sổ có
 29.775, 36.735 và 42.354 đơn, tổng cộng 108.864 đơn và 13.384 cụm
 shipper–ngày.
@@ -390,11 +391,15 @@ shipper–ngày.
 | Tỷ lệ trong hạn P90 ở cửa sổ yếu nhất | 88,49% | 88,76% | Đạt |
 | Độ rộng khoảng và hạn P90 trung vị (phút) | 280,64 và 349,49 | 283,02 và 345,95 | Đạt cả hai giới hạn 105% |
 
-Chọn **hiệu chỉnh cố định** theo đủ bốn tiêu chí. Hiệu chỉnh trượt tăng
-độ phủ khoảng 80% gộp từ 78,40% lên 78,93%, chênh +0,53 điểm phần trăm
-với KTC 95% [0,48; 0,59]. Tỷ lệ trong hạn P90 gộp giảm 0,28 điểm, KTC
-95% [−0,33; −0,23]. Phép chọn phản ánh dữ liệu lịch sử Chongqing. Đánh
-giá cam kết với khách vẫn cần dữ liệu và hạn giao thực tế. [CSV Chongqing](../../reports/eta/eta_accept_calibration_chongqing.csv)
+Luật trượt hụt tiêu chí 1 và 2, nên **giữ hiệu chỉnh cố định** cho demo.
+Sàn P90 89,5% giới hạn mức đúng hạn tuyệt đối của ứng viên trượt. Luật cố
+định trên Chongqing đạt 89,33% P90 và 78,40% độ phủ, dưới cả hai mốc danh
+nghĩa. Hiệu chỉnh trượt tăng độ phủ khoảng 80% gộp lên 78,93%, chênh
++0,53 điểm phần trăm với KTC 95% [0,48; 0,59]. Tỷ lệ trong hạn P90 gộp
+giảm 0,28 điểm, KTC 95% [−0,33; −0,23]. Các KTC có điều kiện trên mô hình
+đã fit và các cửa sổ đã chấm. Hai thành phố dùng cùng nguồn LaDe-D và kỳ
+lịch sử gần nhau. Đánh giá cam kết với khách vẫn cần dữ liệu và hạn giao
+thực tế. [CSV Chongqing](../../reports/eta/eta_accept_calibration_chongqing.csv)
 
 ### Tái lập phép chấm
 
@@ -409,3 +414,33 @@ python -m scripts.experiments.compare_eta_calibration --source debug-logs/eta-ca
 Parquet cung cấp cùng trường đầu vào cho `parse_lade_frame`. Đối chứng
 giữa hai luật có thể tái lập trên Yantai từ CSV đăng ký bằng cách chạy
 script với `--output debug-logs/eta-calibration-yantai.csv`.
+
+## 9. Mô phỏng điều phối theo ca trên Chongqing
+
+Ba luật xếp hạng dùng P50, hạn P90 hiệu chỉnh cố định và
+`aoi_recent_avg_min`. Tất cả điểm dùng đặc trưng tại lúc nhận. AOI điền
+giá trị thiếu theo trung vị của chính đặc trưng trên tập fit. Mô hình dùng
+ba cửa sổ Chongqing của mục 8, huấn luyện trên mẫu đăng ký. Tập chấm điều
+phối dùng toàn bộ đơn lưu trữ có nhãn hợp lệ trong các ngày chấm để mô
+phỏng tải tại từng điểm quyết định. Những ngày này đã dùng ở đối chứng
+hiệu chỉnh, nên kết quả điều phối là một mô phỏng hồi cứu trên Chongqing.
+
+Chốt **10:00, 15:00 và 17:00** theo giờ địa phương. Phân bố được kiểm tra
+chỉ từ thời điểm nhận trước khi chấm. Trong các ngày chấm có 50.333 đơn
+nhận trong giờ 14, nên lượt giữa ngày được đặt ở 15:00. Mỗi đơn được xét
+ở điểm quyết định đầu tiên kể từ lúc nhận, nếu còn mở và chưa đủ 360
+phút. Trạng thái giao dựa trên thời điểm sự kiện có trong LaDe. Nhãn dương
+là giao hơn 360 phút kể từ lúc nhận.
+
+Mỗi luật chọn cùng số đơn trong ca, bằng 20% số đơn đủ điều kiện và
+làm tròn lên. Khi bằng điểm, ưu tiên giờ nhận sớm rồi đến mã đơn. Chỉ số
+chính là precision trên toàn bộ lượt theo dõi. Bootstrap ghép cặp lấy lại
+toàn bộ ngày trong từng cửa sổ, giữ chung mẫu ngày cho ba luật. Báo cáo
+thêm recall, từng cửa sổ và từng giờ quyết định.
+
+Một điểm ML đạt điều kiện khi cận dưới KTC 95% của mức tăng precision so
+với AOI đạt ít nhất 3 điểm phần trăm và precision đạt ít nhất AOI ở từng
+cửa sổ. Nếu cả hai đạt, chuyển từ P50 sang P90 khi cận trên của chênh lệch
+P50 trừ P90 nhỏ hơn 0. Nếu cả hai hụt, chọn mốc AOI. Giới hạn 360 phút
+mang tính minh họa trong mô phỏng hồi cứu. Thử ở ca vận hành cần trạng
+thái đơn, hạn giao và giới hạn theo dõi thực tế. [Cấu hình replay](../../config/prereg-addendum-dispatch-cq.yaml)
