@@ -65,8 +65,12 @@ def test_eta_benchmark_reads_pooled_values_and_shows_every_window():
 
     assert windows.group.tolist() == ["1", "2", "3"]
     assert summary["n"] == windows["n"].sum() == pooled["n"]
-    for name in ("interval_coverage_pct", "promise_coverage_pct", "median_width_min"):
+    for name in ("interval_coverage_pct", "promise_coverage_pct", "median_width_min", "median_promise_min",
+                 "mean_promise_min", "interval_ci95_low_pct", "promise_ci95_high_pct"):
         assert summary[name] == pooled[name]
+    point = pd.read_csv(directory / "eta_accept_benchmark_rolling.csv")
+    reference = point.loc[point.variant.eq("median_region_hour") & point.scope.eq("pooled")].iloc[0]
+    assert (summary["region_hour_mae"], summary["n"]) == (reference.mae, reference["n"])
     assert (windows.interval_coverage_pct.lt(80) & windows.promise_coverage_pct.lt(90)).tolist() == [False, True, False]
 
 

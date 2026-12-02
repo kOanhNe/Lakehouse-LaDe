@@ -46,26 +46,38 @@ def weekly_activity(daily: pd.DataFrame) -> pd.DataFrame:
 def eta_benchmark(directory: Path) -> tuple[pd.Series, pd.DataFrame]:
     """Join the registered seed-42 reports on their scoring cohorts."""
     cohort = ["scope", "group", "score_start", "score_end_exclusive", "n"]
-    reports = (
-        ("eta_accept_benchmark_rolling.csv", ["mae", "acc30_pct"]),
-        ("eta_accept_intervals_rolling.csv", ["interval_coverage_pct", "median_width_min", "promise_coverage_pct"]),
-    )
-    selected = []
-    for filename, metrics in reports:
-        report = pd.read_csv(directory / filename, usecols=["variant", "seed", *cohort, *metrics],
+    point_columns = ["mae", "acc30_pct"]
+    interval_columns = [
+        "interval_coverage_pct", "median_width_min", "promise_coverage_pct", "median_promise_min",
+        "mean_promise_min", "interval_ci95_low_pct", "interval_ci95_high_pct",
+        "promise_ci95_low_pct", "promise_ci95_high_pct",
+    ]
+    point = pd.read_csv(directory / "eta_accept_benchmark_rolling.csv",
+                        usecols=["variant", "seed", *cohort, *point_columns], dtype={"group": str})
+    intervals = pd.read_csv(directory / "eta_accept_intervals_rolling.csv",
+                            usecols=["variant", "seed", *cohort, *interval_columns],
                              dtype={"group": str})
+
+    def queue_history_rows(report, columns):
         match = (report.variant.eq("protocol_b_queue_history") & report.seed.eq(42)
                  & report.scope.isin(["window", "pooled"]))
-        selected.append(report.loc[match, cohort + metrics])
+        return report.loc[match, cohort + columns]
 
-    paired = selected[0].merge(selected[1], on=cohort, how="outer", indicator=True, validate="one_to_one")
+    paired = queue_history_rows(point, point_columns).merge(
+        queue_history_rows(intervals, interval_columns), on=cohort, how="outer", indicator=True, validate="one_to_one",
+    )
     expected = {("window", "1"), ("window", "2"), ("window", "3"), ("pooled", "all")}
     if len(paired) != len(expected) or set(zip(paired.scope, paired.group)) != expected or not paired["_merge"].eq("both").all():
         raise ValueError("ETA benchmark reports must agree on all three windows and the pooled cohort")
     windows = paired.loc[paired.scope.eq("window")].sort_values("score_start")
-    summary = paired.loc[paired.scope.eq("pooled")].iloc[0]
+    summary = paired.loc[paired.scope.eq("pooled")].iloc[0].copy()
     if windows["n"].sum() != summary["n"]:
         raise ValueError("Pooled ETA benchmark count must equal the three window counts")
+    reference = point.loc[point.variant.eq("median_region_hour") & point.scope.eq("pooled")
+                          & point.group.eq("all") & point["n"].eq(summary["n"]), "mae"]
+    if len(reference) != 1:
+        raise ValueError("Missing region-hour baseline for the pooled scoring cohort")
+    summary["region_hour_mae"] = reference.iloc[0]
     return summary, windows
 
 

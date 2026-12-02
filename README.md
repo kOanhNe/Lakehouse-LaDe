@@ -319,7 +319,7 @@ Dashboard đi theo ba câu hỏi.
 
 1. **Giao hàng mất bao lâu?** Đọc tổng số đơn đã giao, trung vị, mốc thời lượng của 90% đơn và xu hướng theo tuần nhận.
 2. **Nơi nào tập trung nhiều đơn vượt ngưỡng?** Ưu tiên khu vực theo số đơn vượt ngưỡng ước tính từ sản lượng và tỷ lệ trong MySQL. Chọn vùng để xem diễn biến theo tuần và mở chi tiết theo giờ, shipper khi cần.
-3. **ETA hữu ích đến đâu khi nhận đơn?** Xem số gộp và từng cửa sổ phát triển của Protocol B từ báo cáo benchmark seed 42. Mục **Kết quả MySQL của lần chạy hiện tại** cho biết tập chấm và sai số của lượt Prefect. Khi `eta_interval_metrics` khớp mã lượt chạy, mục này có thêm độ phủ theo cỡ lô và chất lượng cờ trễ.
+3. **ETA hữu ích đến đâu khi nhận đơn?** Xem số gộp, khoảng tin cậy và từng cửa sổ phát triển của Protocol B từ báo cáo seed 42. Dashboard hiển thị mốc vùng–giờ và thời lượng của hạn P90 tính từ lúc nhận đơn. Mục **Kết quả Prefect trên CSV lịch sử** cho biết tập chấm và sai số của lượt chạy. Khi `eta_interval_metrics` khớp mã lượt chạy, mục này có thêm độ phủ theo cỡ lô và chất lượng cờ trễ.
 
 Ngưỡng theo dõi vận hành lấy từ `pipeline_run_info.late_threshold_min`. Hạn minh họa của cờ dự báo lấy từ tùy chọn `--eta-intervals`. Protocol P, Spark LR/GBT và tải CSV nằm ở mục **Đối chiếu nghiên cứu và dữ liệu**.
 

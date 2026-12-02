@@ -93,8 +93,8 @@ def number(value, decimals=0):
     return f"{float(value):,.{decimals}f}".translate(str.maketrans(",.", ".,"))
 
 
-def percent(value, decimals=1):
-    return "—" if pd.isna(value) else f"{number(value, decimals)}%"
+def percent(value):
+    return "—" if pd.isna(value) else f"{number(value, 1)}%"
 
 
 def duration(value):
@@ -280,36 +280,43 @@ def render_predictions(tables):
     else:
         render_eta_benchmark(summary, windows)
 
-    with st.expander("Kết quả MySQL của lần chạy hiện tại"):
+    with st.expander("Kết quả Prefect trên CSV lịch sử"):
         render_run_eta(tables)
-
-    st.caption("Cam kết giờ giao với khách cần được đánh giá trên một giai đoạn vận hành độc lập.")
 
 
 def render_eta_benchmark(summary, windows):
     st.subheader("Kết quả gộp trên ba cửa sổ phát triển")
-    st.caption(f"Benchmark Yantai · Protocol B · {number(summary['n'])} đơn · seed 42 · Hiệu chỉnh cố định theo cửa sổ")
+    st.caption(f"Đánh giá ngoại tuyến Yantai · Protocol B · {number(summary['n'])} đơn · seed 42 · Hiệu chỉnh cố định")
+    st.caption("Cam kết giờ giao với khách cần kết quả trên một giai đoạn vận hành độc lập.")
     a, b, c, d = st.columns(4, gap="small")
-    a.metric("Sai số tuyệt đối trung bình", f"{number(summary.mae, 2)} phút",
+    a.metric("Sai số tuyệt đối trung bình", f"{number(summary.mae, 1)} phút",
              help="MAE từ mô hình dự báo điểm trên toàn bộ đơn chấm.")
-    b.metric("Độ phủ khoảng 80%", percent(summary.interval_coverage_pct, 2),
+    a.caption(f"Mốc vùng–giờ {number(summary.region_hour_mae, 1)} phút")
+    b.metric("Độ phủ khoảng 80%", percent(summary.interval_coverage_pct),
              help="Tỷ lệ thời lượng thực tế nằm giữa hai cận dự đoán.")
+    b.caption(f"KTC 95% {percent(summary.interval_ci95_low_pct)}–{percent(summary.interval_ci95_high_pct)}")
     c.metric("Độ rộng trung vị", duration(summary.median_width_min))
-    d.metric("Giao trong hạn P90", percent(summary.promise_coverage_pct, 2),
-             help="Tỷ lệ đơn giao xong trước hoặc tại hạn P90 đã hiệu chỉnh.")
+    d.metric("Trong hạn P90 của mô hình", percent(summary.promise_coverage_pct),
+             help="Tỷ lệ đơn giao xong trong hạn P90. Mô hình tính hạn riêng cho mỗi đơn từ lúc nhận.")
+    d.caption(f"KTC 95% {percent(summary.promise_ci95_low_pct)}–{percent(summary.promise_ci95_high_pct)}")
+    st.write(f"Hạn P90 tính từ lúc nhận đơn có **trung vị {duration(summary.median_promise_min)}** "
+             f"và trung bình {duration(summary.mean_promise_min)}. "
+             f"Dự báo điểm lệch quá 30 phút ở **{number(100 - summary.acc30_pct)} trên 100 đơn**.")
 
     rows = pd.DataFrame({
         "Ngày nhận": windows.apply(evaluation_period, axis=1),
         "Số đơn": windows["n"].map(number),
         "MAE (phút)": windows.mae.map(lambda value: number(value, 2)),
-        "Sai số trong 30 phút": windows.acc30_pct.map(lambda value: percent(value, 2)),
-        "Độ phủ khoảng 80%": windows.interval_coverage_pct.map(lambda value: percent(value, 2)),
-        "Giao trong hạn P90": windows.promise_coverage_pct.map(lambda value: percent(value, 2)),
+        "Sai số trong 30 phút": windows.acc30_pct.map(percent),
+        "Độ phủ khoảng 80%": windows.interval_coverage_pct.map(percent),
+        "Trong hạn P90 của mô hình": windows.promise_coverage_pct.map(percent),
     })
     st.dataframe(rows, hide_index=True, width="stretch")
-    missed = windows.interval_coverage_pct.lt(80) & windows.promise_coverage_pct.lt(90)
-    takeaway(f"<strong>{number(missed.sum())} trên {len(windows)} cửa sổ</strong> "
-             "hụt cả hai mốc độ phủ 80% và đúng hạn P90 90%.")
+    coverage = windows.interval_coverage_pct
+    on_time = windows.promise_coverage_pct
+    takeaway(f"Qua ba cửa sổ, độ phủ nằm trong <strong>{percent(coverage.min())}–{percent(coverage.max())}</strong> "
+             f"so với mốc 80%. Tỷ lệ trong hạn P90 nằm trong "
+             f"<strong>{percent(on_time.min())}–{percent(on_time.max())}</strong> so với mốc 90%.")
 
 
 def render_run_eta(tables):
@@ -325,7 +332,10 @@ def render_run_eta(tables):
               else "Tập đánh giá lịch sử")
         period = evaluation_period(first)
         size = f"{number(first['n'])} đơn" if pd.notna(first.get("n")) else ""
-        st.caption(" · ".join(part for part in ("Protocol B", scope, period, size) if part))
+        variant = first.get("variant")
+        st.caption(" · ".join(part for part in ("Protocol B", scope, period, size, variant) if pd.notna(part) and part))
+        if first.get("evaluation_scope") == "rolling_validation":
+            st.caption("Với CSV Yantai đã đăng ký, tập chấm của Prefect là cửa sổ cuối của benchmark ba cửa sổ.")
 
         values = scored.reindex(columns=["mae", "acc30_pct", "acc60_pct"]).mean()
         cards = [
@@ -338,7 +348,11 @@ def render_run_eta(tables):
         if cards:
             for column, (label, formatted) in zip(st.columns(len(cards), gap="small"), cards):
                 column.metric(label, formatted)
-        st.dataframe(scored, hide_index=True, width="stretch")
+        columns = {"seed": "Seed", "mae": "MAE (phút)", "wape_pct": "WAPE (%)",
+                   "acc30_pct": "Trong 30 phút (%)", "acc60_pct": "Trong 60 phút (%)"}
+        st.caption("Mỗi dòng là một seed huấn luyện trên cùng tập chấm.")
+        st.dataframe(scored.loc[:, [key for key in columns if key in scored]].round(2).rename(columns=columns),
+                     hide_index=True, width="stretch")
 
     intervals = tables.get("eta_interval_metrics")
     summary = intervals.loc[intervals.scope.eq("window")] if intervals is not None and "scope" in intervals else None
@@ -357,8 +371,10 @@ def render_intervals(intervals, summary):
              help="Tỷ lệ thời lượng thực tế nằm giữa hai cận dự đoán.")
     b.metric("Độ rộng điển hình", duration(summary.median_width_min),
              help="Trung vị độ dài giữa cận dưới và cận trên của khoảng 80%.")
-    c.metric("Giao trong hạn P90", percent(summary.promise_coverage_pct),
+    c.metric("Trong hạn P90 của mô hình", percent(summary.promise_coverage_pct),
              help="Tỷ lệ đơn giao xong trước hoặc tại hạn P90 đã hiệu chỉnh.")
+    if pd.notna(summary.get("median_promise_min")):
+        c.caption(f"Hạn P90 trung vị {duration(summary.median_promise_min)} sau lúc nhận")
 
     batches = intervals.loc[intervals.scope.eq("batch_size")].copy()
     left, right = st.columns([1.1, 1], gap="medium")
@@ -402,6 +418,8 @@ def render_methods(tables, run):
 
     with st.expander("Spark LR/GBT · Mốc tham chiếu thời lượng giao"):
         metrics = insights.spark_baseline_metrics(tables["ml_metrics"])
+        st.caption("Bảng `ml_metrics` lấy từ baseline của notebook 04 trong Prefect. "
+                   "Đối chứng Spark và LightGBM trên cùng 24.647 đơn thuộc benchmark Protocol B trong báo cáo nghiên cứu.")
         if metrics.cohort.eq("test (tất cả)").any():
             st.caption("Tập kiểm tra gồm các đơn từ ngày cắt. Lát không quá 24 giờ được báo cáo riêng.")
         else:

@@ -275,15 +275,28 @@ cửa sổ giảm từ 6,17 xuống 2,26 điểm. Cửa sổ đầu giảm 0,90 
 trên ba cửa sổ phát triển đã dùng để chọn thiết kế. Hiệu chỉnh đầu ngày
 là một lựa chọn trong phép chẩn đoán. Benchmark báo cáo hiệu chỉnh cố định.
 
+Trên cùng 24.647 đơn Yantai, bootstrap ghép cặp dùng 2.000 lượt lấy mẫu
+cụm shipper–ngày trong từng cửa sổ. Chênh lệch dưới đây là **trượt trừ cố
+định**. Độ lệch được tính từ tỷ lệ thực đo của từng cửa sổ. KTC mô tả
+biến động lấy mẫu có điều kiện trên các mô hình đã fit và ba cửa sổ đã chấm.
+
+| Chỉ số | Chênh lệch (điểm phần trăm) | KTC 95% |
+| --- | ---: | ---: |
+| Độ phủ gộp | +0,10 | [−0,09; +0,30] |
+| Tỷ lệ trong hạn P90 gộp | −0,71 | [−0,91; −0,51] |
+| Độ lệch tuyệt đối trung bình khỏi 80% qua ba cửa sổ | −1,34 | [−1,71; −0,85] |
+| Độ lệch tuyệt đối trung bình khỏi 90% qua ba cửa sổ | −1,37 | [−1,75; −0,80] |
+
+Có 296 đơn chỉ nằm trong hạn của luật cố định và 121 đơn chỉ nằm trong
+hạn của luật trượt. [CSV ghép cặp Yantai](../../reports/eta/eta_accept_calibration_yantai.csv)
+
 Adaptive conformal inference (ACI) là hướng tham khảo cho dữ liệu thay đổi
 theo thời gian. Quy tắc ACI cập nhật α sau khi quan sát kết quả phủ của các
 dự đoán trước. [Gibbs và Candès (2021), mục 2](https://proceedings.neurips.cc/paper_files/paper/2021/file/0d441de75945e5acbc865406fc9a2559-Paper.pdf)
 
-Khi có dữ liệu độc lập, cần chốt quy tắc cố định và trượt 7 ngày trước
-khi xem kết quả. Chấm hai cách trên cùng mã đơn, giờ nhận và nhãn. Ước
-lượng khoảng tin cậy của chênh lệch độ phủ và đúng hạn P90 bằng bootstrap
-ghép cặp theo shipper–ngày, cùng với độ rộng và hạn P90 trung vị. Đoạn
-25/09–31/10 của Yantai đã được xem trong lượt thăm dò trước. [Phạm vi đánh giá](#6-giới-hạn-của-bản-hàng-chờ-và-lịch-sử)
+Đoạn 25/09–31/10 của Yantai đã được xem trong lượt thăm dò trước. Phép
+đối chứng ghép cặp dùng Chongqing để kiểm tra hiệu quả của luật hiệu chỉnh
+trên thành phố khác. [Đối chứng Chongqing](#8-đối-chứng-hiệu-chỉnh-trên-chongqing)
 
 ### Tái lập các phép đối chứng
 
@@ -309,6 +322,14 @@ cung cấp thời điểm nhận và giao thực tế, với 360 phút dùng là
 họa trong benchmark. So cờ trễ với mốc vùng–giờ trên cùng số đơn có thể
 theo dõi. [Giới hạn của holdout Yantai](#6-giới-hạn-của-bản-hàng-chờ-và-lịch-sử)
 
+Trong mô phỏng xếp hạng toàn bộ tập phát triển theo P50, giới hạn theo dõi
+là 4.929 đơn, tương đương 20%. Khi P50 bằng nhau, xếp theo giờ nhận rồi đến
+mã đơn. Với nhãn minh họa vượt 360 phút, LightGBM đạt AUC 0,852, precision
+72,67% và recall 59,93%. Mốc vùng–giờ đạt AUC 0,690, precision 40,98% và
+recall 33,80% trên cùng số đơn được chọn. Kết quả đo khả năng ưu tiên hồi
+cứu. Hiệu quả khi đưa vào hàng đợi của điều phối viên cần dự báo mang dấu
+thời gian và hạn giao thật. [CSV xếp hạng](../../reports/eta/eta_accept_calibration_yantai.csv)
+
 ~~~powershell
 python -m scripts.experiments.run_eta_accept_benchmark --intervals --seeds 42 43 44 --deadline-minutes 360 --predictions-output reports/eta/eta_predictions_intervals.csv
 ~~~
@@ -320,7 +341,53 @@ sau hiệu chỉnh, độ rộng, hạn P90, ba pinball loss và sai lệch trun
 [Kết quả từng cửa sổ, lô, vùng, khung giờ và lát thời lượng](../../reports/eta/eta_accept_intervals_rolling.csv) · [Notebook tính tay](../../notebooks/06_eta_accept.ipynb)
 
 Mục **ETA lúc nhận** lấy số gộp và từng cửa sổ seed 42 từ hai CSV benchmark
-điểm và khoảng ETA. Mục **Kết quả MySQL của lần chạy hiện tại** mở chi tiết
-cửa sổ chấm của lượt Prefect. Khi bật `--eta-intervals 360`, chi tiết MySQL
-hiển thị độ phủ theo cỡ lô và cờ trễ nếu bảng khoảng ETA khớp mã lượt chạy.
+điểm và khoảng ETA. Phần gộp hiển thị mốc vùng–giờ, khoảng tin cậy bootstrap
+theo cụm và hạn P90 theo mô hình tính từ lúc nhận. Mục **Kết quả Prefect
+trên CSV lịch sử** mở chi tiết cửa sổ chấm của lượt Prefect. Khi bật
+`--eta-intervals 360`, chi tiết có thêm độ phủ theo cỡ lô và cờ trễ nếu
+bảng khoảng ETA khớp mã lượt chạy.
 [Cách chạy Prefect](../../pipeline/README.md#tuỳ-chọn)
+
+## 8. Đối chứng hiệu chỉnh trên Chongqing
+
+Chongqing thuộc cùng LaDe-D. Tệp Parquet chính thức có 931.351 dòng, đủ 17
+cột của bộ đọc LaDe-D và đầy đủ ngày nhận từ 19/08 đến 24/09. URL ghim
+revision và SHA-256 nằm trong cấu hình đối chứng. Hai luật dùng chung bộ
+đặc trưng `queue_history`, ba mô hình phân vị seed 42 và cách chia theo
+ngày 60/20/20. Ba cửa sổ chấm được xác định bằng `rolling_origin_rows`
+trên chính Chongqing. Thuật toán được huấn luyện lại theo thời gian trên
+lịch sử Chongqing để kiểm tra khả năng chuyển sang thành phố khác của
+**luật hiệu chỉnh**. [Nguồn LaDe-D](https://huggingface.co/datasets/Cainiao-AI/LaDe-D/tree/main/data) · [Cấu hình đối chứng](../../config/prereg-addendum-interval-cq.yaml)
+
+Trước khi chấm, tag local `eta-calibration-cq-v1` chốt mã và tiêu chí tại
+commit `67be266`. Mỗi cửa sổ cần ít nhất 5.000 đơn và 500 cụm shipper–ngày.
+Script ghép cùng mã đơn, giờ nhận và nhãn với vector phân vị từ cùng lượt
+fit. Luật trượt cập nhật mỗi ngày từ đơn nhận trong 7 ngày trước có nhãn
+trước 00:00. Bootstrap lấy mẫu cụm trong từng cửa sổ, dùng chung mẫu cho
+hai luật, 2.000 lượt. Độ lệch khỏi mục tiêu được tính bằng trung bình
+độ lệch tuyệt đối của ba tỷ lệ cửa sổ.
+
+Luật trượt được chọn khi đồng thời đạt bốn điều kiện.
+
+1. Giảm độ lệch khỏi 90% ít nhất 0,5 điểm phần trăm và cận trên của KTC 95% cho chênh lệch nhỏ hơn 0.
+2. Tỷ lệ trong hạn P90 gộp đạt ít nhất 89,5%.
+3. Tỷ lệ trong hạn P90 ở cửa sổ yếu nhất đạt ít nhất mức của cửa sổ yếu nhất theo luật cố định.
+4. Độ rộng khoảng và hạn P90 trung vị cùng nằm trong 105% giá trị tương ứng của luật cố định.
+
+Lần chạy xác nhận ba cửa sổ đủ cỡ mẫu, với 29.775, 36.735 và 42.354 đơn.
+Windows báo thiếu bộ nhớ ảo khi huấn luyện cửa sổ cuối. Quyết định theo
+bốn tiêu chí cần kết quả gộp từ cả ba cửa sổ.
+
+### Tái lập phép chấm
+
+Tải Parquet từ URL trong cấu hình và đặt vào `debug-logs/eta-calibration-cq/`.
+Script kiểm tra SHA-256 trước khi đọc. Môi trường chạy dùng Python 3.12,
+pandas 2.3.3, LightGBM 4.7.0 và PyArrow 26.0.1 cho Parquet.
+
+~~~powershell
+python -m scripts.experiments.compare_eta_calibration --source debug-logs/eta-calibration-cq/delivery_cq.parquet --study config/prereg-addendum-interval-cq.yaml --output debug-logs/eta-calibration-cq/replication.csv
+~~~
+
+Parquet cung cấp cùng trường đầu vào cho `parse_lade_frame`. Đối chứng
+giữa hai luật có thể tái lập trên Yantai từ CSV đăng ký bằng cách chạy
+script với `--output debug-logs/eta-calibration-yantai.csv`.

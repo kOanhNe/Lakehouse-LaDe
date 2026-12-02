@@ -66,10 +66,10 @@ Kết quả kiểm thử của bản ETA lúc nhận được ghi dưới đây.
 
 | Kiểm tra | Kết quả |
 |---|---|
-| Unit trên Windows, Python 3.12 | 50 đạt sau khi cập nhật dashboard. Bỏ qua 8 kiểm thử cần Spark. |
+| Unit trên Windows, Python 3.12 | 52 đạt, gồm phép kiểm tra bootstrap ghép cặp và tiêu chí chọn luật hiệu chỉnh. Bỏ qua 8 kiểm thử cần Spark. |
 | Unit trong container Jupyter, `pytest -m "not integration" -q` | 55 đạt, gồm 8 kiểm thử Spark, ở đợt kiểm thử trước. |
 | Notebook 06 với CSV Yantai | Tính tay và tổng lá cây khớp dự đoán điểm. Đơn 1818091 cho cùng kết quả khi dự đoán theo lô và khi nạp mô hình để dự đoán riêng. Cận 80%, hạn P90 và cờ trễ khớp phép tính tay. |
-| Dashboard Streamlit | Đã mở phần ETA trên Edge với hai CSV benchmark thật. Hiển thị số gộp của 24.647 đơn và đủ ba cửa sổ. Kiểm tra với snapshot MySQL mô phỏng xác nhận chi tiết khoảng ETA chỉ đọc bảng cùng mã lượt chạy. |
+| Dashboard Streamlit | Đã mở phần ETA trên Edge với hai CSV benchmark thật. Kiểm tra số gộp, bảng ba cửa sổ, khoảng tin cậy, mốc vùng–giờ và hạn P90 tính từ lúc nhận. AppTest dùng snapshot MySQL mô phỏng để kiểm tra chi tiết của bảng cùng mã và khác mã lượt chạy. |
 | Bước ETA với Spark/Delta | Ghi và đọc được dự đoán, metric validation và mã lần chạy từ Delta cục bộ. Hàm ghi MySQL dùng bộ thay thế để kiểm tra bảng và dòng nhận được. |
 | Integration với Prefect, MinIO và MySQL | 2 đạt trong bộ dịch vụ riêng ở đợt kiểm thử trước. Lượt đầu ghi metric khoảng ETA và lưu mô hình. Sau lượt chèn lỗi ghi serving, lượt phục hồi hoàn tất và dashboard bỏ qua bảng khoảng ETA cũ. Kiểm thử khóa MySQL cũng đạt. |
 | Đối soát nguồn Yantai bằng Spark | SHA-256 khớp. 206.062 khóa có nhãn hợp lệ ghép được với đặc trưng Bronze. Ngày cắt 01/10/2022 cho 169.412 nhãn fit và 36.625 đơn thuộc tập chấm. Khi che 25 nhãn xuất hiện muộn, hai đặc trưng `courier_completed_*` trùng trên cả 169.736 truy vấn Bronze trước ngày cắt. |
