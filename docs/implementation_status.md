@@ -1,7 +1,12 @@
 # Trạng thái triển khai
 
-Đợt ổn định này dựa trên commit `488db2e`. Prefect chạy tám bước
-từ Bronze đến MySQL. Prefect nạp thân hàm từ các cell `pipeline-step` của notebook khi khởi động. [Notebook nguồn](../notebooks/README.md#sửa-và-chạy-các-bước-notebook)
+Pipeline batch kế thừa đợt ổn định ở commit `488db2e`. Prefect chạy tám
+bước từ Bronze đến MySQL và nạp thân hàm từ các cell `pipeline-step` khi
+khởi động. [Notebook nguồn](../notebooks/README.md#sửa-và-chạy-các-bước-notebook)
+
+Luồng V3 có báo cáo riêng cho [ETA lúc nhận](eta/phase1_ml_correctness.md),
+[replay tăng dần](incremental_etl.md) và [điều phối giao hàng](delivery_operations.md).
+Tổng quan nằm trong [Lakehouse-LaDe V3](v3.md).
 
 ## Hợp đồng dữ liệu
 
@@ -39,6 +44,12 @@ Các bảng vẫn ghi đè riêng lẻ. Truy vấn trực tiếp Delta, MySQL ho
 và phải chạy lại flow để công bố dashboard. Trang dashboard đã mở kiểm tra lại
 trạng thái khi bấm làm mới.
 
+Trong luồng điều phối V3, Prefect tiếp tục replay rồi công bố dự đoán
+và đối soát. MinIO giữ hai bảng Delta append-only trong namespace của
+checkpoint. Trang điều phối chỉ đọc snapshot cùng mốc replay đã hoàn
+tất, kiểm checksum CSV khi tra cứu một đơn và đọc lại checkpoint trước
+khi hiển thị. [Quy tắc ghi và phục hồi](delivery_operations.md#quy-tắc-thời-gian-và-chạy-lại)
+
 ## Kiểm thử
 
 Lệnh và yêu cầu môi trường nằm trong [README](../README.md#10-kiểm-tra-và-test).
@@ -62,12 +73,43 @@ dùng cấu hình mặc định để kiểm tra dashboard bỏ qua bảng kho�
 Một kiểm thử khác dùng kết nối MySQL thật để kiểm tra tranh chấp khóa, nhận biết
 mất kết nối và ghi nhận lần chạy bị gián đoạn.
 
-Kết quả kiểm thử của bản ETA lúc nhận được ghi dưới đây.
+### Final Acceptance ngày 03/12/2026
+
+| Kiểm tra | Kết quả hiện tại |
+|---|---|
+| Windows, Python 3.12.16, môi trường cài mới | 64 đạt, 8 Spark bỏ qua, 6 ngoài marker. |
+| Jupyter mới build, Python 3.11.10 | 72 đạt gồm 8 Spark, 6 ngoài marker. |
+| Integration Docker | 6 đạt, gồm 2 batch, 3 incremental và 1 Delivery Operations. Ca điều phối kiểm thêm phục hồi sau Evaluation. |
+| Cài đặt, schema và notebook | Compose chế độ nhẹ, MinIO init, MySQL, Prefect, Jupyter và Streamlit chạy được. Schema và 54 cell code notebook hợp lệ. |
+| Batch toàn bộ Yantai | 206.431 Bronze, 206.062 Silver, 369 Rejected, 206.062 Fact. Sáu khóa ngoại không có tham chiếu thiếu. 12 bảng dashboard MySQL đồng nhất mã run. |
+| Incremental toàn bộ Yantai | 412.862 sự kiện, 206.431 đơn, khớp 15 trường với batch. |
+| Tái lập ML và Operations | Ba SHA artifact Phase 1 trùng. 372 dự đoán gốc, 372 Evaluation. Chạy lại mốc cuối có 0 batch và không sinh phiên bản Delta mới. |
+| Dashboard | Edge chụp ảnh ứng dụng thật. AppTest kiểm dữ liệu MySQL đã công bố và các trạng thái replay, tra cứu. |
+
+Không cộng lặp Windows và Jupyter. Bằng chứng và lệnh tái lập nằm
+trong [nghiệm thu cuối V3](v3_acceptance.md).
+
+### Hồi quy Phase 3 trước Final Acceptance
 
 | Kiểm tra | Kết quả |
 |---|---|
-| Unit trên Windows, Python 3.12 | 55 đạt, gồm kiểm tra mốc giờ, ngân sách chọn đơn và tiêu chí của replay điều phối. Bỏ qua 8 kiểm thử cần Spark. |
-| Unit trong container Jupyter, `pytest -m "not integration" -q` | 55 đạt, gồm 8 kiểm thử Spark, ở đợt kiểm thử trước. |
+| Windows, Python 3.12.16, `pytest -m "not integration" -q` | 64 đạt, 8 bỏ qua do thiếu PySpark, 6 ngoài marker. |
+| Jupyter, Python 3.11.10, `pytest -m "not integration" -q` | 72 đạt, gồm 8 test Spark. 6 ngoài marker. |
+| Batch integration, Prefect + MinIO + MySQL | 2 đạt. Kiểm phục hồi sau lỗi ghi serving và sau mất kết nối giữ khóa MySQL. |
+| Incremental integration | 3 đạt, gồm 2 test Delta cục bộ và 1 test Prefect + MinIO. |
+| Delivery Operations integration | 1 đạt với Prefect + MinIO. Chèn lỗi sau ghi log, chạy tiếp cùng mốc và xác nhận Delta từ chối xóa ở cả hai bảng. |
+| Demo Yantai, Prefect + Spark/Delta + MinIO | Hai mốc hoàn tất. Log giữ nguyên 372 dự đoán và Evaluation ghép 372 nhãn. Chạy lại mốc cuối thực hiện 0 batch, giữ phiên bản Delta và checksum CSV tra cứu. |
+| Streamlit AppTest | Tra được đơn `2707255` trước và sau giao, xác nhận thứ tự 20 đơn và ẩn snapshot cũ. |
+| Tái lập artifact Phase 1 | SHA-256 của mô hình seed 42, CSV dự đoán và JSON tổng hợp trùng bản đã nghiệm thu sau khi sửa chuyển kiểu median thiếu. |
+| Cấu hình Docker Compose | `docker compose config --quiet` đạt. |
+| Kiểm tra dự án | Parse được 54 cell code notebook. Kiểm tra XML, JAR và CSV đạt. |
+
+### Kết quả lịch sử của bản ETA lúc nhận
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Unit trên Windows, Python 3.12 | 55 đạt, 8 kiểm thử cần Spark bị bỏ qua. |
+| Unit trong container Jupyter, `pytest -m "not integration" -q` | 55 đạt, gồm 8 kiểm thử Spark. |
 | Notebook 06 với CSV Yantai | Tính tay và tổng lá cây khớp dự đoán điểm. Đơn 1818091 cho cùng kết quả khi dự đoán theo lô và khi nạp mô hình để dự đoán riêng. Cận 80%, hạn P90 và cờ trễ khớp phép tính tay. |
 | Dashboard Streamlit | Đã mở phần ETA trên Edge với hai CSV benchmark thật. Kiểm tra số gộp, bảng ba cửa sổ, khoảng tin cậy, mốc vùng–giờ và hạn P90 tính từ lúc nhận. AppTest dùng snapshot MySQL mô phỏng để kiểm tra chi tiết của bảng cùng mã và khác mã lượt chạy. |
 | Bước ETA với Spark/Delta | Ghi và đọc được dự đoán, metric validation và mã lần chạy từ Delta cục bộ. Hàm ghi MySQL dùng bộ thay thế để kiểm tra bảng và dòng nhận được. |

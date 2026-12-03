@@ -13,12 +13,14 @@ from scripts.experiments import run_eta_dispatch_replay as dispatch
 from eta import intervals as eta_intervals
 from eta import model as eta_model
 from eta.dataset import (
-    QUEUE_HISTORY_VARIANT, TARGET, build_accept_time_features, build_eta_samples, build_protocol_b_samples,
-    observed_order_features, read_lade_csv, rolling_origin_rows, split_interval_calibration, validation_rows,
+    QUEUE_HISTORY_VARIANT, TARGET, build_accept_time_features, build_acceptance_spine, build_eta_samples,
+    build_protocol_b_samples, fixed_acceptance_windows, observed_order_features, read_lade_csv, rolling_origin_rows,
+    split_interval_calibration, validation_rows,
 )
 from eta.features import build_observed_accept_features, role_columns
 from eta.intervals import (
-    AcceptEtaIntervalModel, EtaIntervalCalibration, QUANTILE_LEVELS, fit_accept_intervals, predict_order,
+    AcceptEtaIntervalModel, EtaIntervalCalibration, QUANTILE_LEVELS, fit_accept_intervals, fit_interval_partitions,
+    predict_order,
 )
 from eta.metrics import accept_eta_metrics, paired_cluster_bootstrap
 
@@ -56,6 +58,10 @@ def test_yantai_features_are_invariant_when_future_events_are_removed():
     observed = build_observed_accept_features(events).loc[past.order_id]
     truncated_observed = build_observed_accept_features(past)
     pd.testing.assert_frame_equal(observed, truncated_observed, check_exact=True)
+
+    actual, _ = build_acceptance_spine(events)
+    visible, _ = build_acceptance_spine(past.drop(columns=["delivery_gps_ts", "delivery_gps_lat", "delivery_gps_lng"]))
+    pd.testing.assert_frame_equal(actual.loc[actual.query_ts.lt(cutoff)].reset_index(drop=True), visible, check_exact=True)
 
 
 def test_training_labels_are_available_before_validation(write_lade_csv, tmp_path):
@@ -298,6 +304,7 @@ def test_interval_report_scores_only_registered_development_orders(write_lade_cs
 
 def test_single_order_features_match_batch_without_future_events(write_lade_csv, tmp_path):
     rows = [
+        {"order_id": "overnight", "accept_time": "06-03 23:35:00", "delivery_time": "06-04 00:35:00"},
         {"order_id": "completed", "accept_time": "06-04 07:00:00", "delivery_time": "06-04 07:40:00"},
         {"order_id": "pending", "accept_time": "06-04 07:30:00", "delivery_time": "06-04 08:15:00"},
         {"order_id": "tied-completion", "accept_time": "06-04 07:45:00", "delivery_time": "06-04 08:00:00"},
@@ -311,11 +318,13 @@ def test_single_order_features_match_batch_without_future_events(write_lade_csv,
     batch = build_observed_accept_features(events)
     online = observed_order_features(candidate, history)
     assert online.iloc[0].pending_order_count == 2
-    assert online.iloc[0].courier_avg_min == 40.
+    assert online.iloc[0].completed_order_count == 2
+    assert online.iloc[0].courier_avg_min == 50.
     pd.testing.assert_frame_equal(online, batch.loc[["candidate"], online.columns])
 
     visible = history.loc[history.accept_ts.lt(candidate["accept_ts"])].copy()
     visible.loc[visible.delivery_ts.ge(candidate["accept_ts"]), "delivery_ts"] = pd.NaT
+    visible = visible.drop(columns=["delivery_gps_ts", "delivery_gps_lat", "delivery_gps_lng"])
     pd.testing.assert_frame_equal(online, observed_order_features(candidate, visible))
     with pytest.raises(ValueError, match="unexpected.*delivery_ts"):
         observed_order_features(dict(candidate, delivery_ts=pd.Timestamp("2022-06-04 09:00")), visible)
@@ -323,7 +332,8 @@ def test_single_order_features_match_batch_without_future_events(write_lade_csv,
         observed_order_features(candidate, events)
 
 
-def test_interval_model_round_trips_and_predicts_one_unlabelled_order(write_lade_csv, tmp_path, monkeypatch):
+@pytest.mark.parametrize("v3", [False, True])
+def test_interval_model_round_trips_and_predicts_one_unlabelled_order(write_lade_csv, tmp_path, monkeypatch, v3):
     rows = [
         {"order_id": f"{courier}-{day:%m%d}", "courier_id": courier, "lat": 37.3 + courier / 1000,
          "accept_time": f"{day:%m-%d} 08:00:00",
@@ -331,26 +341,51 @@ def test_interval_model_round_trips_and_predicts_one_unlabelled_order(write_lade
         for day in pd.date_range("2022-05-01", periods=60)
         for courier in range(1, 5)
     ]
+    if v3:
+        rows.append({"order_id": "without-label", "accept_time": "06-13 08:05:00", "delivery_time": ""})
     events = read_lade_csv(write_lade_csv(tmp_path / "orders.csv", rows))
-    orders = events.set_index("order_id")
-    config = {"max_queries_per_courier_day": 12, "query_seed": 42}
-    samples = build_protocol_b_samples(events, config, observed=True)
-    fitted, score = fit_accept_intervals(samples, orders, seed=43)
+    if v3:
+        queries, labels = build_acceptance_spine(events)
+        score_start = pd.Timestamp("2022-06-13")
+        train, early, conformal, score = fixed_acceptance_windows(
+            queries, labels, fit_end=pd.Timestamp("2022-06-01"), tuning_end=pd.Timestamp("2022-06-06"),
+            score_start=score_start, score_end_exclusive=pd.Timestamp("2022-06-18"),
+        )
+        fitted = fit_interval_partitions(train, early, conformal, available_from=score_start, seed=43,
+                                         close_zero_duration=True)
+        row = score.loc[score.order_id.eq("without-label")]
+        assert "without-label" not in labels.index and TARGET not in row
+    else:
+        config = {"max_queries_per_courier_day": 12, "query_seed": 42}
+        samples, orders = build_protocol_b_samples(events, config, observed=True), events.set_index("order_id")
+        fitted, score = fit_accept_intervals(samples, orders, seed=43)
+        row = score.iloc[[0]]
     path = tmp_path / "models" / "fit.json"
     fitted.save(path)
     restored = AcceptEtaIntervalModel.load(path)
     assert restored.seed == 43 and restored.available_from == score.query_ts.min().normalize()
+    assert restored.close_zero_duration is v3
     pd.testing.assert_series_equal(fitted.medians, restored.medians)
     assert restored.calibration == fitted.calibration
     pd.testing.assert_frame_equal(fitted.predict(score), restored.predict(score))
 
-    row = score.iloc[[0]]
     order_id = row.order_id.iloc[0]
     candidate = events.loc[events.order_id.eq(order_id), role_columns("candidate")].iloc[0].to_dict()
     history = events.loc[events.order_id.ne(order_id)]
     result = predict_order(restored, candidate, history, deadline_minutes=60.)
     for name, value in fitted.predict(row, deadline_minutes=60.).iloc[0].items():
         assert result[name] == value
+    if v3:
+        changed = history.copy()
+        future = changed.delivery_ts.ge(candidate["accept_ts"])
+        changed.loc[future, "delivery_ts"] += pd.Timedelta(days=7)
+        changed.loc[future, "delivery_gps_lat"] = -45.
+        changed.loc[future, "delivery_gps_lng"] = 15.
+        changed.loc[future, "delivery_gps_ts"] = changed.loc[future, "delivery_ts"]
+        added = changed.iloc[[-1]].assign(order_id="future-acceptance")
+        assert result == predict_order(restored, candidate, pd.concat([changed, added]), deadline_minutes=60.)
+        pd.testing.assert_frame_equal(restored.predict(row),
+                                      restored.predict(row.assign(**{TARGET: -999, "delivery_gps_lng": 0})))
     new_order = {key: value for key, value in candidate.items() if not key.startswith("accept_gps_")}
     empty_history = predict_order(restored, dict(new_order, order_id="new"), pd.DataFrame())
     assert 0 <= empty_history["lower_80_minutes"] <= empty_history["p50_minutes"] <= empty_history["upper_80_minutes"]

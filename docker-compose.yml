@@ -160,8 +160,10 @@ services:
       MYSQL_USER: ${MYSQL_USER:-delivery}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-delivery}
       MYSQL_DB: delivery_source
+      V3_REPLAY_DIR: /reports/v3/replay
     volumes:
       - ./dashboard:/app
+      - ./reports/v3:/reports/v3:ro
       - ./reports/eta/eta_accept_benchmark_rolling.csv:/reports/eta/eta_accept_benchmark_rolling.csv:ro
       - ./reports/eta/eta_accept_intervals_rolling.csv:/reports/eta/eta_accept_intervals_rolling.csv:ro
     ports:

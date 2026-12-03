@@ -204,7 +204,29 @@ def attach_observed_context(samples: pd.DataFrame, events: pd.DataFrame) -> pd.D
     )
 
 
-def observed_order_features(order: Mapping, history: pd.DataFrame) -> pd.DataFrame:
+def build_acceptance_spine(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return V3 query features and a separate table of valid delivery labels."""
+    accepted = events.loc[events.accept_ts.notna() & events.courier_id.notna()].reset_index(drop=True)
+    keys = accepted.order_id.astype("string")
+    if keys.isna().any() or keys.str.strip().eq("").any() or keys.duplicated().any():
+        raise ValueError("Acceptance events require unique, nonempty order_id values")
+    accepted["order_id"] = keys
+    queries = accepted[["order_id", "courier_id", "accept_ts"]].rename(columns={"accept_ts": "query_ts"})
+    queries["courier_day"] = queries.query_ts.dt.strftime("%Y-%m-%d")
+    features = build_observed_accept_features(accepted, close_zero_duration=True)
+    features = features.loc[:, ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]]
+    queries = queries.join(features, on="order_id", validate="one_to_one")
+
+    duration = (accepted.delivery_ts - accepted.accept_ts).dt.total_seconds() / 60
+    valid = duration.gt(0)
+    labels = accepted.loc[valid, ["order_id", "delivery_ts"]].assign(**{TARGET: duration.loc[valid]})
+    labels = labels.set_index("order_id", verify_integrity=True)
+    return queries, labels
+
+
+def observed_order_features(
+    order: Mapping, history: pd.DataFrame, *, close_zero_duration: bool = False,
+) -> pd.DataFrame:
     """Build the registered accept-time features from a candidate and parsed event history."""
     schema = load_schema()
     candidate_columns = role_columns("candidate", schema)
@@ -227,8 +249,8 @@ def observed_order_features(order: Mapping, history: pd.DataFrame) -> pd.DataFra
     if pd.isna(candidate["courier_id"]):
         raise ValueError("Expected a courier_id")
 
-    columns = list(dict.fromkeys([*candidate_columns, *role_columns("completed", schema)]))
-    candidate.update(delivery_ts=pd.NaT, delivery_gps_lat=np.nan, delivery_gps_lng=np.nan)
+    columns = list(dict.fromkeys([*candidate_columns, *role_columns("observed_completed", schema)]))
+    candidate["delivery_ts"] = pd.NaT
     events = pd.DataFrame([candidate], columns=columns)
     if not history.empty:
         if history.order_id.astype(str).eq(candidate["order_id"]).any():
@@ -236,16 +258,37 @@ def observed_order_features(order: Mapping, history: pd.DataFrame) -> pd.DataFra
         earlier = history.loc[history.accept_ts.lt(candidate["accept_ts"]), columns].copy()
         later_delivery = earlier.delivery_ts.ge(candidate["accept_ts"])
         earlier.loc[later_delivery, "delivery_ts"] = pd.NaT
-        earlier.loc[later_delivery, ["delivery_gps_lat", "delivery_gps_lng"]] = np.nan
         if not earlier.empty:
             events = pd.concat([earlier, events], ignore_index=True)
 
-    return build_observed_accept_features(events).loc[[candidate["order_id"]], ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]]
+    features = build_observed_accept_features(events, close_zero_duration=close_zero_duration)
+    return features.loc[[candidate["order_id"]], ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]]
 
 
 def labels_available_before(samples: pd.DataFrame, orders: pd.DataFrame, cutoff: pd.Timestamp) -> pd.DataFrame:
     """Select rows whose delivery label was observable before the fit cutoff."""
     return samples.loc[samples.order_id.map(orders.delivery_ts).lt(cutoff)]
+
+
+def fixed_acceptance_windows(
+    queries: pd.DataFrame, labels: pd.DataFrame, *, fit_end: pd.Timestamp, tuning_end: pd.Timestamp,
+    score_start: pd.Timestamp, score_end_exclusive: pd.Timestamp,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Attach labels only to dated fit, tuning and conformal partitions."""
+    if not fit_end < tuning_end < score_start < score_end_exclusive:
+        raise ValueError("Acceptance evaluation cutoffs must be strictly increasing")
+    when = queries.query_ts
+    masks = [when.lt(fit_end), when.ge(fit_end) & when.lt(tuning_end),
+             when.ge(tuning_end) & when.lt(score_start)]
+    train, early, conformal = (
+        labels_available_before(queries.loc[mask], labels, cutoff).join(labels[TARGET], on="order_id",
+                                                                       validate="one_to_one")
+        for mask, cutoff in zip(masks, (fit_end, tuning_end, score_start))
+    )
+    scored = queries.loc[when.ge(score_start) & when.lt(score_end_exclusive)]
+    if train.empty or early.empty or conformal.empty or scored.empty:
+        raise ValueError("Expected observed fit, tuning and conformal labels and at least one candidate to score")
+    return train, early, conformal, scored
 
 
 def validation_rows(samples: pd.DataFrame, orders: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
