@@ -14,6 +14,10 @@
 được ghi khi có kết quả thực nghiệm trên cùng evaluation spine; static code không
 đủ để điền cột này.
 
+Phase 1 phân tích riêng việc chọn ứng viên trước khi quan sát nhãn, khóa
+các mốc đánh giá V3 và kiểm thử parity giữa feature offline và suy luận.
+[Báo cáo ML Correctness](phase1_ml_correctness.md)
+
 ## Audit Protocol P
 
 Các kết luận dưới đây dựa trên `src/eta/paper_protocol.py` của nhánh hiện tại.

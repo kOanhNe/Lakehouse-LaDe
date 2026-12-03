@@ -52,12 +52,28 @@ def test_unknown_columns_fail_and_ignored_columns_are_not_features():
 
 def test_truncation_keeps_pending_but_hides_delivery_observations():
     frame = event_frame()
+    frame.loc[frame.order_id.eq("candidate"), "accept_gps_ts"] = pd.Timestamp("2022-06-01 10:45")
     visible = truncate_as_of(frame, "2022-06-01 10:30")
     assert set(visible.order_id) == {"completed", "candidate"}
     candidate = visible.loc[visible.order_id.eq("candidate")].iloc[0]
     assert pd.isna(candidate.delivery_ts)
     assert pd.isna(candidate.delivery_gps_lng)
+    assert pd.isna(candidate.delivery_minutes)
+    assert pd.isna(candidate.day_gap)
+    assert pd.isna(candidate.delivery_stop_distance_km)
+    assert pd.isna(candidate.distance_km)
     assert visible.loc[visible.order_id.eq("completed"), "delivery_gps_lng"].iloc[0] == 121.41
+
+
+def test_delivery_gps_can_arrive_after_the_completion_event():
+    frame = event_frame()
+    completed = frame.order_id.eq("completed")
+    frame.loc[completed, "delivery_gps_ts"] = pd.Timestamp("2022-06-01 10:45")
+    before = build_query_features(frame, "2022-06-01 10:30", "candidate").iloc[0]
+    after = build_query_features(frame, "2022-06-01 10:45", "candidate").iloc[0]
+    assert before.completed_order_count == after.completed_order_count == 1
+    assert pd.isna(before.distance_to_last_delivery_km)
+    assert after.distance_to_last_delivery_km > 0
 
 
 def test_future_delivery_changes_cannot_change_features():

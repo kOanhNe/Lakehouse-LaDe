@@ -429,8 +429,9 @@ Chốt **10:00, 15:00 và 17:00** theo giờ địa phương. Phân bố đượ
 chỉ từ thời điểm nhận trước khi chấm. Trong các ngày chấm có 50.333 đơn
 nhận trong giờ 14, nên lượt giữa ngày được đặt ở 15:00. Mỗi đơn được xét
 ở điểm quyết định đầu tiên kể từ lúc nhận, nếu còn mở và chưa đủ 360
-phút. Trạng thái giao dựa trên thời điểm sự kiện có trong LaDe. Nhãn dương
-là giao hơn 360 phút kể từ lúc nhận.
+phút. Đơn nhận sau lượt 17:00 trong ngày đã quá giới hạn tuổi đơn khi đến
+lượt 10:00 hôm sau. Trạng thái giao dựa trên thời điểm sự kiện có trong
+LaDe. Nhãn dương là giao hơn 360 phút kể từ lúc nhận.
 
 Mỗi luật chọn cùng số đơn trong ca, bằng 20% số đơn đủ điều kiện và
 làm tròn lên. Khi bằng điểm, ưu tiên giờ nhận sớm rồi đến mã đơn. Chỉ số
@@ -466,12 +467,46 @@ cận dưới hụt ngưỡng +3. Chênh P50 trừ P90 là −1,26 điểm, KTC
 tăng 961 đơn ở cùng ngân sách theo dõi. Recall tương ứng là 44,88% và
 40,54%. [CSV kết quả theo cửa sổ và giờ](../../reports/eta/eta_dispatch_replay_chongqing.csv)
 
-Lượt 10:00 ưu thế nghiêng về P50. Ở 17:00, precision P50 thấp hơn cả AOI.
-Các lát theo giờ cho thấy sức phân loại thay đổi theo thời điểm. Tiêu chí
-đã khóa chọn một luật cho toàn bộ ca dựa trên số gộp. Khi đối chiếu
-86.451 khóa đơn và thời điểm nhận chung với phép chấm ở mục 8, hạn P90
-hiệu chỉnh trùng từng giá trị. Mô phỏng đếm đơn vượt mốc được chọn vào
-danh sách. Hiệu quả can thiệp cần kết quả từ điều phối thực tế.
+P90 chọn ít hơn P50 325 đơn vượt mốc ở 10:00, nhiều hơn 421 ở 15:00 và
+217 ở 17:00. Hai lượt sau chiếm 70,3% ngân sách nên P90 dẫn khi gộp.
+Nếu giữ nguyên chênh lệch precision ở lượt sáng và ở nhóm hai lượt sau,
+kết quả gộp đảo chiều khi tỷ trọng lượt sáng vượt khoảng 45,3%, so với
+29,7% đang quan sát. Đây là phép tính độ nhạy theo cơ cấu lượt theo dõi
+trên các ngày đã chấm. Khác biệt về tỷ lệ trễ theo giờ cũng ảnh hưởng đến
+precision thô. Giữ P90 làm mặc định cho demo. Chuyển luật theo ca cần
+dữ liệu mới vì ưu thế từng giờ đã được xem.
+
+Khi đối chiếu 86.451 khóa đơn và thời điểm nhận chung với phép chấm ở mục 8,
+hạn P90 hiệu chỉnh trùng từng giá trị trong checkpoint của hai phép chấm.
+Tệp Parquet nguồn khớp SHA-256 đã đăng ký. Đối chiếu giờ nhận và giờ giao
+trên các ngày chấm xác nhận 124.329 đơn đủ điều kiện và nhãn vượt mốc
+khớp checkpoint. Mô phỏng đo số đơn vượt mốc được chọn vào danh sách.
+Hiệu quả can thiệp cần kết quả từ điều phối thực tế.
+
+### Kiểm toán số đếm và độ nhạy
+
+[CSV theo điểm quyết định](../../reports/eta/eta_dispatch_replay_chongqing_decisions.csv)
+ghi số đơn đủ điều kiện, số lượt theo dõi và số đơn vượt mốc mỗi luật chọn
+được. Bốn cột `aoi_tied*` ghi số đơn bằng điểm tại ngưỡng AOI, số đơn
+vượt mốc trong nhóm này, số suất đã lấy từ nhóm và số lần trúng trong các
+suất đó. File chỉ chứa số đếm theo lượt. Lệnh sau dựng lại số liệu theo
+cửa sổ, theo giờ, KTC ghép cặp và lựa chọn P90 từ các số đếm đã công bố.
+
+~~~bash
+python -m scripts.experiments.audit_eta_dispatch_replay
+~~~
+
+- Phá hòa ảnh hưởng đến ranh giới chọn AOI ở 48/111 lượt, với 265 đơn
+  thuộc các nhóm bằng điểm bị chia tại ranh giới. Precision AOI là
+  36,0377%. Nếu phá hòa đều ngẫu nhiên trong các nhóm đó, kỳ vọng là
+  36,0319%. Ưu tiên đơn nhận sớm giúp AOI khoảng 0,006 điểm phần trăm
+  trong replay này.
+- Lần lượt bỏ từng ngày cho mức tăng P90 so với AOI từ +3,78 đến +3,96
+  điểm, sai số chuẩn jackknife 0,283 điểm. KTC thăm dò lấy lại khối ngày
+  liên tiếp có nối vòng trong từng cửa sổ là [+3,41; +4,31] với khối 3
+  ngày và [+3,48; +4,27] với khối 7 ngày. Hai phép này đều dùng lại 37
+  ngày đã chấm, mỗi cửa sổ chỉ có 12–13 ngày. Chênh lệch giữa các ngày
+  tại site mới vẫn cần đo riêng. [Bootstrap theo khối có nối vòng](https://statistics.stanford.edu/technical-reports/circular-block-resampling-procedure-stationary-data)
 
 ### Tái lập replay
 
@@ -488,4 +523,60 @@ python -m scripts.experiments.run_eta_dispatch_replay --work-dir $replay fit --w
 python -m scripts.experiments.run_eta_dispatch_replay --work-dir $replay fit --window 2
 python -m scripts.experiments.run_eta_dispatch_replay --work-dir $replay fit --window 3
 python -m scripts.experiments.run_eta_dispatch_replay --work-dir $replay summarize --output debug-logs/eta-dispatch-cq-replication.csv
+python -m scripts.experiments.audit_eta_dispatch_replay --work-dir $replay --decisions debug-logs/eta-dispatch-cq-replication-decisions.csv
 ~~~
+
+## 10. Thiết kế thử nghiệm chạy bóng tại một điểm vận hành
+
+So sánh ba luật trên cùng dữ liệu của một điểm vận hành mới. **S** dùng
+P50 ở lượt đầu theo lịch mỗi ngày và P90 hiệu chỉnh cố định ở các lượt
+sau. **A** dùng P90 hiệu chỉnh cố định suốt ngày. Đối chứng dùng AOI.
+Khóa mô hình, lịch ca, xử lý thiếu điểm và tiêu chí trước ngày bắt đầu.
+Tám tuần là thời lượng dự kiến. Cần ước lượng công suất kiểm định từ
+lượng đơn, năng lực theo dõi và biến động theo ngày tại điểm vận hành để
+chốt thời lượng.
+
+### Dữ liệu cần ghi
+
+| Nguồn | Trường tối thiểu |
+| --- | --- |
+| Sự kiện đơn | Mã đơn, giờ nhận, giờ giao thành công, thời điểm hệ thống nhận từng sự kiện, trạng thái hủy hoặc hoàn. |
+| Cam kết giao | Hạn giao theo đơn, phiên bản cam kết và thời điểm hệ thống biết phiên bản đó. |
+| Dự đoán lúc nhận | Điểm P50, P90 cố định, AOI, phiên bản mô hình và thời điểm ghi điểm. |
+| Điểm quyết định | Ngày giờ bắt đầu ca theo giờ địa phương, số lượt có thể theo dõi và tập đơn hệ thống nhìn thấy tại giờ đó. |
+
+Mỗi lượt xét đơn hệ thống mới nhận biết kể từ lượt trước, còn mở và có
+hạn giao sau giờ quyết định theo phiên bản đang hiệu lực lúc đó. Ghi
+snapshot và khóa theo mã đơn, giờ quyết định. Mỗi đơn đủ điều kiện được
+xếp đúng một lượt. Lưu điểm tại lúc nhận và dùng điểm đã có khi tới ca.
+Ghi riêng số đơn thiếu hạn hoặc thiếu điểm.
+
+Khi hạn thay đổi theo đơn, ba luật xếp giảm dần theo **giờ nhận + số phút
+dự báo − hạn giao cam kết**, sau khi quy đổi về cùng đơn vị. Với AOI,
+dùng số phút từ mốc AOI. Phép trừ đưa thời gian còn lại đến hạn vào ưu
+tiên theo dõi. Ngân sách chung mỗi lượt bằng giá trị nhỏ hơn giữa
+`ceil(0.20 × số đơn đủ điều kiện)` và sức chứa thực tế. Hòa điểm thì
+ưu tiên giờ nhận sớm rồi tới mã đơn.
+
+Giữ kết quả xếp hạng ẩn với điều phối viên. Chấm nhãn trễ khi chưa có
+giao thành công vào hoặc trước hạn được ghi tại điểm quyết định. Chốt
+trước cách xử lý hủy, hoàn và đơn mất dấu. Đóng nhãn sau khi hạn của các
+đơn trong kỳ đã qua và đã đủ thời gian tiếp nhận sự kiện giao đến muộn.
+
+### Quy tắc đọc kết quả đề xuất
+
+Chỉ số chính là số đơn trễ chọn trúng trên 100 lượt theo dõi, tính gộp
+trên cùng ngân sách của ba luật. Bootstrap ghép cặp theo ngày quyết định,
+phân tầng trong các khối 4 tuần được định trước. Đọc quyết định theo thứ tự.
+
+1. Chọn S khi cận dưới KTC 95% của S − A đạt +0,5 điểm, cận dưới của
+   S − AOI đạt +3 điểm và S đạt ít nhất A trong từng khối.
+2. Nếu S hụt điều kiện trên, chọn A khi cận dưới của A − AOI đạt +3 điểm.
+3. Dùng AOI khi cả hai cận dưới so với AOI đều hụt +3 điểm.
+4. Nếu S đạt ngưỡng so với AOI nhưng hụt tiêu chí khác và A hụt ngưỡng
+   so với AOI, ghi kết quả chưa đủ điều kiện chọn luật ML và giữ quy
+   trình hiện hành của điểm vận hành.
+
+Các ngưỡng này là đề xuất để khóa trước khi thu kết quả. LaDe ghi thời
+điểm nhận và giao. Chạy bóng theo thiết kế trên cần thêm hạn giao theo
+đơn, thời điểm hệ thống thấy sự kiện và năng lực theo dõi của ca.

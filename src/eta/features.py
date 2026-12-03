@@ -80,13 +80,25 @@ def truncate_as_of(frame: pd.DataFrame, query_ts, schema: dict | None = None) ->
     validate_columns(frame, "silver", schema)
     t = _ts(query_ts)
     accept = pd.to_datetime(frame["accept_ts"], errors="coerce")
-    delivery = pd.to_datetime(frame["delivery_ts"], errors="coerce")
     visible = frame.loc[accept.le(t)].copy()
-    pending = delivery.loc[visible.index].isna() | delivery.loc[visible.index].gt(t)
-    hide = ["delivery_ts", "delivery_gps_ts", "delivery_gps_lng", "delivery_gps_lat"]
-    for col in hide:
+    delivery = pd.to_datetime(visible["delivery_ts"], errors="coerce")
+    pending = ~delivery.le(t)
+    for col in ("delivery_ts", "delivery_minutes", "day_gap"):
         if col in visible:
             visible.loc[pending, col] = pd.NaT if col.endswith("_ts") else np.nan
+    for prefix in ("accept_gps", "delivery_gps"):
+        observed_at = pd.to_datetime(visible.get(f"{prefix}_ts", pd.Series(pd.NaT, index=visible.index)),
+                                     errors="coerce")
+        hidden = ~observed_at.le(t)
+        columns = [f"{prefix}_ts", f"{prefix}_lng", f"{prefix}_lat"]
+        if prefix == "delivery_gps":
+            hidden |= pending
+            columns.append("delivery_stop_distance_km")
+        else:
+            columns.append("distance_km")
+        for col in columns:
+            if col in visible:
+                visible.loc[hidden, col] = pd.NaT if col.endswith("_ts") else np.nan
     return visible
 
 
@@ -136,8 +148,10 @@ def _completion_history(
     return counts, averages
 
 
-def _observed_courier_state(candidates: pd.DataFrame, completed: pd.DataFrame) -> pd.DataFrame:
+def _observed_courier_state(candidates: pd.DataFrame, completed: pd.DataFrame, closed: pd.DataFrame) -> pd.DataFrame:
     delivery_groups = {courier: rows for courier, rows in completed.groupby("courier_id", sort=False)}
+    closure_times = {courier: np.sort(rows.delivery_ts.to_numpy(dtype="datetime64[ns]"))
+                     for courier, rows in closed.groupby("courier_id", sort=False)}
     query = candidates.accept_ts.to_numpy(dtype="datetime64[ns]")
     day = candidates.accept_ts.dt.normalize().to_numpy(dtype="datetime64[ns]")
     accepted_today = np.zeros(len(candidates), dtype=int)
@@ -150,12 +164,13 @@ def _observed_courier_state(candidates: pd.DataFrame, completed: pd.DataFrame) -
         earlier = np.searchsorted(accepted, query[idx], side="left")
         accepted_today[idx] = earlier - np.searchsorted(accepted, day[idx], side="left")
         pending[idx] = earlier
+        if courier in closure_times:
+            pending[idx] -= np.searchsorted(closure_times[courier], query[idx], side="left")
         history = delivery_groups.get(courier)
         if history is None:
             continue
         times = history.delivery_ts.to_numpy(dtype="datetime64[ns]")
         seen = np.searchsorted(times, query[idx], side="left")
-        pending[idx] -= seen
         delivered_today[idx] = seen - np.searchsorted(times, day[idx], side="left")
         has_last = seen > 0
         eligible = idx[has_last]
@@ -177,18 +192,21 @@ def _observed_courier_state(candidates: pd.DataFrame, completed: pd.DataFrame) -
     }, index=candidates.index)
 
 
-def build_observed_accept_features(events: pd.DataFrame) -> pd.DataFrame:
+def build_observed_accept_features(events: pd.DataFrame, *, close_zero_duration: bool = False) -> pd.DataFrame:
     """Use earlier events even when their eventual labels are missing.
 
     The optional batch columns assume every acceptance with the same courier
     and timestamp is visible together. The other columns exclude those peers.
+    V3 uses an observed zero-duration completion to close an order in the
+    queue. Duration statistics still require a positive duration.
     """
     schema = load_schema()
     candidates = events.loc[events.accept_ts.notna(), role_columns("candidate", schema)].copy()
     candidates["order_id"] = candidates.order_id.astype(str)
     candidates = candidates.set_index("order_id", verify_integrity=True)
-    completed = events.loc[:, role_columns("completed", schema)].reset_index(drop=True)
+    completed = events.loc[:, role_columns("observed_completed", schema)].reset_index(drop=True)
     duration = (completed.delivery_ts - completed.accept_ts).dt.total_seconds() / 60
+    closed = completed.loc[duration.ge(0) if close_zero_duration else duration.gt(0)]
     completed = completed.loc[duration.gt(0)].assign(duration_min=duration)
     completed = completed.sort_values(["delivery_ts", "order_id"], kind="stable")
     candidates["hour"] = candidates.accept_ts.dt.hour
@@ -197,7 +215,7 @@ def build_observed_accept_features(events: pd.DataFrame) -> pd.DataFrame:
     gaps = completed.groupby(["courier_id", delivered_on], sort=False).delivery_ts.diff()
     completed["gap_min"] = gaps.dt.total_seconds() / 60
 
-    features = _observed_courier_state(candidates, completed)
+    features = _observed_courier_state(candidates, completed, closed)
     features["completed_order_count"], features["courier_avg_min"] = _completion_history(
         candidates, completed, "courier_id", "duration_min",
     )

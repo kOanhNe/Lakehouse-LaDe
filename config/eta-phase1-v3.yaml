@@ -1,0 +1,70 @@
+version: eta-phase1-v3
+scope: historical_development
+data:
+  source: data/delivery_yt.csv
+  sha256: aa5bca7fdaa8c89d4ab50a2ed2b94fb09f608acc49fc1108a1a612e9c0f5a7ad
+  year: 2022
+  timezone: Asia/Shanghai
+candidate_policy: all_valid_acceptances
+windows:
+  fit_end: "2022-08-30"
+  tuning_end: "2022-09-06"
+  score_start: "2022-09-13"
+  score_end_exclusive: "2022-09-25"
+features:
+  - pending_order_count
+  - completed_order_count
+  - courier_avg_min
+  - distance_to_last_delivery_km
+  - candidate_lat
+  - candidate_lng
+  - candidate_aoi_type
+  - candidate_region_id
+  - accept_hour
+  - aoi_past_avg_min
+  - aoi_past_count
+  - accept_to_stop_km
+  - courier_accepted_today
+  - courier_delivered_today
+  - courier_idle_min
+  - aoi_recent_count
+  - aoi_recent_avg_min
+  - region_hour_recent_count
+  - region_hour_recent_avg_min
+  - courier_recent_avg_min
+  - courier_recent_gap_avg_min
+model:
+  seed: 42
+  quantiles: [0.1, 0.5, 0.9]
+  early_stopping_rounds: 100
+  params:
+    n_estimators: 2000
+    learning_rate: 0.03
+    num_leaves: 31
+    max_depth: -1
+    subsample: 0.8
+    colsample_bytree: 0.9
+    reg_lambda: 1.0
+    n_jobs: 1
+    deterministic: true
+    force_row_wise: true
+    verbosity: -1
+metrics:
+  point: [n, mae, rmse, acc20_pct, acc30_pct, acc60_pct, p90_abs_error_min, wape_pct]
+  interval:
+    - n
+    - nominal_interval_pct
+    - nominal_promise_pct
+    - raw_interval_coverage_pct
+    - interval_coverage_pct
+    - mean_width_min
+    - median_width_min
+    - median_upper_80_min
+    - promise_coverage_pct
+    - late_after_promise_pct
+    - mean_promise_min
+    - median_promise_min
+    - p50_mean_error_min
+    - pinball_p10_minutes
+    - pinball_p50_minutes
+    - pinball_p90_minutes
