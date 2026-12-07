@@ -1,8 +1,8 @@
 # Trạng thái triển khai
 
 Pipeline batch kế thừa đợt ổn định ở commit `488db2e`. Prefect chạy tám
-bước từ Bronze đến MySQL và nạp thân hàm từ các cell `pipeline-step` khi
-khởi động. [Notebook nguồn](../notebooks/README.md#sửa-và-chạy-các-bước-notebook)
+bước từ Bronze đến MySQL. Nhánh refactor dùng import Python trực tiếp cho
+ETL, baseline, ETA batch và serving. [Flow và các bước](../pipeline/flow.py)
 
 Luồng V3 có báo cáo riêng cho [ETA lúc nhận](eta/phase1_ml_correctness.md),
 [replay tăng dần](incremental_etl.md) và [điều phối giao hàng](delivery_operations.md).
@@ -52,7 +52,7 @@ khi hiển thị. [Quy tắc ghi và phục hồi](delivery_operations.md#quy-t�
 
 ## Kiểm thử
 
-Lệnh và yêu cầu môi trường nằm trong [README](../README.md#10-kiểm-tra-và-test).
+Lệnh và yêu cầu môi trường nằm trong [README](../README.md#9-kiểm-tra-và-test).
 Chạy marker `not integration` trước. Bộ unit kiểm tra hợp đồng nguồn, phân tách
 Silver/Rejected, SCD2, các khóa dimension, fact, tổng hợp serving, trạng thái
 dashboard và các phụ thuộc tương lai của Protocol P.

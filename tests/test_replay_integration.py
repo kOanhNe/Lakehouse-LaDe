@@ -126,13 +126,13 @@ def test_replay_recovers_after_bronze_commit(delta_spark, write_lade_csv, tmp_pa
 def test_late_acceptance_updates_delivery_only_without_changing_immutable_events(delta_spark, write_lade_csv, tmp_path):
     from pyspark.sql import functions as F
     from lakehouse import replay
-    from lakehouse.notebooks import load_notebook_steps
+    from lakehouse.etl import read_bronze_csv
 
     source = write_lade_csv(tmp_path / "late.csv", [{
         "order_id": "late", "accept_time": "06-03 23:50:00", "delivery_time": "06-04 01:10:00",
         "accept_gps_time": "06-03 23:45:00", "ds": "1201",
     }])
-    raw = load_notebook_steps().read_bronze_csv(delta_spark, source.as_uri())
+    raw = read_bronze_csv(delta_spark, source.as_uri())
     events = replay.build_events(raw)
     accepted = events.where("event_type = 'ACCEPTED'")
     delivered = events.where("event_type = 'DELIVERED'")

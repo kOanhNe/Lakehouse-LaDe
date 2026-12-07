@@ -1,57 +1,27 @@
 from datetime import date, datetime
-import json
 
 import pytest
 
-from lakehouse import notebooks
+def test_bronze_contract_and_unique_keys(local_spark, tmp_path, write_lade_csv):
+    from lakehouse import etl
+    from lakehouse.common import require_unique_orders
 
-
-def test_pipeline_notebook_definitions_compile():
-    assert notebooks.compile_notebook_steps()
-
-
-def test_notebook_loader_skips_unmarked_examples(tmp_path, monkeypatch):
-    name = "stage.ipynb"
-    example = {"cell_type": "code", "id": "example", "source": "result = fail()", "metadata": {}}
-    cells = [
-        {"cell_type": "code", "id": "definitions", "metadata": {"tags": ["pipeline-step"]},
-         "source": "OFFSET = 4\n\ndef transform(value):\n    return value + OFFSET"},
-        example,
-    ]
-    path = tmp_path / name
-    path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
-    monkeypatch.setattr(notebooks, "NOTEBOOK_DIR", tmp_path)
-    monkeypatch.setattr(notebooks, "PIPELINE_NOTEBOOKS", (name,))
-
-    steps = notebooks.load_notebook_steps()
-    assert steps.transform(3) == 7
-
-    example["metadata"]["tags"] = ["pipeline-step"]
-    path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
-    with pytest.raises(ValueError, match="Move runnable examples"):
-        notebooks.load_notebook_steps()
-
-
-@pytest.fixture(scope="module")
-def steps(local_spark):
-    return notebooks.load_notebook_steps()
-
-
-def test_bronze_contract_and_unique_keys(local_spark, steps, tmp_path, write_lade_csv):
     path = write_lade_csv(tmp_path / "orders.csv", [{"order_id": "001"}, {"order_id": "002"}])
-    raw = steps.read_bronze_csv(local_spark, path.as_uri())
-    steps.require_unique_orders(raw)
+    raw = etl.read_bronze_csv(local_spark, path.as_uri())
+    require_unique_orders(raw)
     assert set(row.order_id for row in raw.collect()) == {"001", "002"}
     malformed = write_lade_csv(tmp_path / "wrong.csv", [{}], columns=["order_id"])
     with pytest.raises(ValueError, match="CSV LaDe-D"):
-        steps.read_bronze_csv(local_spark, malformed.as_uri())
+        etl.read_bronze_csv(local_spark, malformed.as_uri())
     for invalid_id in ("001", "   "):
         bad = write_lade_csv(tmp_path / "ids.csv", [{"order_id": "001"}, {"order_id": invalid_id}])
         with pytest.raises(ValueError, match="order_id"):
-            steps.require_unique_orders(steps.read_bronze_csv(local_spark, bad.as_uri()))
+            require_unique_orders(etl.read_bronze_csv(local_spark, bad.as_uri()))
 
 
-def test_silver_cohort_flags_and_rejected_reasons(local_spark, steps, tmp_path, write_lade_csv):
+def test_silver_cohort_flags_and_rejected_reasons(local_spark, tmp_path, write_lade_csv):
+    from lakehouse import etl
+
     rows = [
         {"order_id": "normal"},
         {"order_id": "over24", "delivery_time": "06-06 09:00:00"},
@@ -62,9 +32,9 @@ def test_silver_cohort_flags_and_rejected_reasons(local_spark, steps, tmp_path, 
         {"order_id": "negative", "delivery_time": "06-04 07:59:00"},
     ]
     path = write_lade_csv(tmp_path / "orders.csv", rows)
-    raw = steps.read_bronze_csv(local_spark, path.as_uri())
-    silver, rejected = steps.split_silver(raw)
-    assert steps.reconcile_silver(raw, silver, rejected) == {
+    raw = etl.read_bronze_csv(local_spark, path.as_uri())
+    silver, rejected = etl.split_silver(raw)
+    assert etl.reconcile_silver(raw, silver, rejected) == {
         "bronze_rows": 7, "silver_rows": 4, "rejected_rows": 3,
     }
     accepted = {row.order_id: row for row in silver.collect()}
@@ -78,9 +48,9 @@ def test_silver_cohort_flags_and_rejected_reasons(local_spark, steps, tmp_path, 
     # A duplicate and an omitted ID can leave the total row count unchanged.
     damaged = silver.filter("order_id <> 'normal'").unionByName(silver.filter("order_id = 'far'"))
     with pytest.raises(ValueError, match="order_id"):
-        steps.reconcile_silver(raw, damaged, rejected)
+        etl.reconcile_silver(raw, damaged, rejected)
     with pytest.raises(ValueError, match="lý do"):
-        steps.reconcile_silver(raw, silver, rejected.withColumn("reject_reason", rejected.order_id))
+        etl.reconcile_silver(raw, silver, rejected.withColumn("reject_reason", rejected.order_id))
 
 
 def test_scd2_tie_boundaries_and_join_grain(local_spark):
@@ -122,8 +92,11 @@ def test_haversine_valid_and_invalid_coordinates(local_spark):
     assert all(row.km is None for row in distances[1:])
 
 
-def test_spark_baseline_features_do_not_depend_on_future_labels(local_spark, steps, tmp_path, write_lade_csv):
+def test_spark_baseline_features_do_not_depend_on_future_labels(local_spark, tmp_path, write_lade_csv):
     from pyspark.sql import functions as F
+
+    from lakehouse import baseline as spark_baseline, etl
+    from lakehouse.common import parse_timestamp
 
     source = write_lade_csv(tmp_path / "baseline.csv", [
         {"order_id": "done", "delivery_time": "06-04 08:20:00"},
@@ -138,8 +111,8 @@ def test_spark_baseline_features_do_not_depend_on_future_labels(local_spark, ste
         {"order_id": "test-long", "accept_time": "06-05 09:00:00", "delivery_time": "06-07 12:00:00",
          "accept_gps_time": "06-05 09:01:00"},
     ])
-    bronze = steps.read_bronze_csv(local_spark, source.as_uri())
-    observed = {r.order_id: r for r in steps.spark_baseline_features(bronze).collect()}
+    bronze = etl.read_bronze_csv(local_spark, source.as_uri())
+    observed = {r.order_id: r for r in spark_baseline.spark_baseline_features(bronze).collect()}
     candidate = observed["candidate"]
     assert candidate.order_rank == observed["peer"].order_rank == 5
     assert candidate.courier_completed_count == 1 and candidate.courier_completed_avg_min == 20
@@ -153,21 +126,21 @@ def test_spark_baseline_features_do_not_depend_on_future_labels(local_spark, ste
     hidden = (bronze.filter(~F.col("order_id").isin("peer", "test-long"))
               .withColumn("delivery_time", F.when(F.col("delivery_time") < "06-04 09:00:00",
                                                   F.col("delivery_time"))))
-    truncated = steps.spark_baseline_features(hidden).filter(F.col("order_id") == "candidate").first()
+    truncated = spark_baseline.spark_baseline_features(hidden).filter(F.col("order_id") == "candidate").first()
     assert truncated == candidate
 
-    fact, _rejected = steps.split_silver(bronze)
+    fact, _rejected = etl.split_silver(bronze)
     cutoff = "2022-06-05"
-    fit, score = steps.split_spark_baseline_rows(fact, cutoff)
+    fit, score = spark_baseline.split_spark_baseline_rows(fact, cutoff)
     fit_ids = {r.order_id for r in fit.select("order_id").collect()}
     assert fit_ids == {"done", "ends-at-query", "peer"}
     assert [(r.order_id, r.delivery_minutes) for r in score.select("order_id", "delivery_minutes").collect()] == [
         ("test-long", 3060),
     ]
 
-    before_cutoff = steps.parse_timestamp("delivery_time") < F.lit(cutoff).cast("timestamp")
+    before_cutoff = parse_timestamp("delivery_time") < F.lit(cutoff).cast("timestamp")
     masked_bronze = bronze.withColumn("delivery_time", F.when(before_cutoff, F.col("delivery_time")))
-    masked = {r.order_id: r for r in steps.spark_baseline_features(masked_bronze).collect()}
+    masked = {r.order_id: r for r in spark_baseline.spark_baseline_features(masked_bronze).collect()}
     assert all(masked[order_id] == observed[order_id] for order_id in fit_ids)
     assert observed["test-long"].courier_completed_count == masked["test-long"].courier_completed_count + 1
 
@@ -200,7 +173,9 @@ def test_star_schema_and_fact_foreign_keys(local_spark):
         build_dimensions(conflict)
 
 
-def test_serving_aggregates_known_orders(local_spark, steps):
+def test_serving_aggregates_known_orders(local_spark):
+    from lakehouse import baseline as spark_baseline, serving
+
     fact = local_spark.createDataFrame([
         ("a", 1, 10, 1.0, 30.0, date(2022, 6, 4), datetime(2022, 6, 4, 15)),
         ("b", 1, 10, 2.0, 70.0, date(2022, 6, 4), datetime(2022, 6, 4, 16)),
@@ -209,19 +184,20 @@ def test_serving_aggregates_known_orders(local_spark, steps):
         ("b", 1, 10, 2, 2.0, 16.0, 70.0, 60.0, 55.0, 50.0),
     ], ["order_id", "courier_id", "region_id", "aoi_type", "distance_km", "accept_hour", "delivery_minutes",
         "pred_gbt", "pred_lr", "pred_median"])
-    serving = steps.serving_frames(fact, pred, 50)
+    serving = serving.serving_frames(fact, pred, 50)
     overview = serving["agg_overview"].first()
     assert (overview.total_orders, overview.avg_delivery_minutes, overview.late_rate) == (2, 50.0, 0.5)
     assert serving["agg_region_error"].first().mae_gbt == 10.0
-    assert steps._metrics(pred, "delivery_minutes", "pred_gbt") == (1, 10.0, 10.0, None)
+    assert spark_baseline._metrics(pred, "delivery_minutes", "pred_gbt") == (1, 10.0, 10.0, None)
 
 
-def test_interval_model_is_saved_only_after_mysql_metrics(local_spark, steps, tmp_path, monkeypatch):
+def test_interval_model_is_saved_only_after_mysql_metrics(local_spark, tmp_path, monkeypatch):
     import numpy as np
     import pandas as pd
 
-    from eta import intervals
+    from eta import batch_eta, intervals
     from eta.dataset import TARGET
+    from lakehouse import serving
 
     evaluation = pd.DataFrame({
         "query_ts": [pd.Timestamp("2022-09-13 08:00")], TARGET: [30.0],
@@ -244,9 +220,9 @@ def test_interval_model_is_saved_only_after_mysql_metrics(local_spark, steps, tm
         raise RuntimeError("interval metrics unavailable")
 
     monkeypatch.setenv("ETA_INTERVAL_MODEL_DIR", str(tmp_path))
-    monkeypatch.setattr(intervals, "fit_accept_intervals", lambda *args, **kwargs: (TestModel(), evaluation))
-    monkeypatch.setattr(steps, "write_mysql", fail_write)
+    monkeypatch.setattr(batch_eta, "fit_accept_intervals", lambda *args, **kwargs: (TestModel(), evaluation))
+    monkeypatch.setattr(serving, "write_mysql", fail_write)
 
     with pytest.raises(RuntimeError, match="interval metrics unavailable"):
-        steps.publish_eta_intervals(local_spark, evaluation, evaluation, 42, "failed-run", 360.)
+        batch_eta.publish_eta_intervals(local_spark, evaluation, evaluation, 42, "failed-run", 360.)
     assert not list(tmp_path.iterdir())

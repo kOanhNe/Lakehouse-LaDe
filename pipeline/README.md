@@ -1,21 +1,21 @@
 # Pipeline Prefect + Dashboard
 
 `flow.py` điều phối Bronze, Silver, courier SCD2, star dimensions, ETA-safe,
-Protocol P, fact/baseline và serving MySQL. Khi khởi động, flow nạp các cell
-`pipeline-step` từ notebook vào bộ nhớ. Mỗi task gọi hàm tương ứng.
+Protocol P, fact/baseline và serving MySQL. Các task import trực tiếp từ
+`lakehouse.etl`, `eta.batch_eta`, `lakehouse.baseline` và `lakehouse.serving`.
+Notebook trình bày cùng các bước bằng các bảng Delta và MySQL đã công bố.
 
 Bước ETA tại lúc nhận công bố mô hình B + AOI + GPS với hàng chờ và lịch sử
 gần đây trên cửa sổ validation cuối. Dashboard đọc mã mô hình, seed và mốc
 chấm trong bảng metric. [Cách dựng mẫu và chọn nhãn](../docs/eta/training_data_lineage.md#35-so-sánh-rolling-origin-trên-cùng-mã-đơn)
-Lưu notebook trước khi khởi động flow.
-[Notebook chứa thân hàm](../notebooks/README.md#sửa-và-chạy-các-bước-notebook)
+[Các bước và notebook tương ứng](../notebooks/README.md)
 
 ## Chạy một lần
 
-Chuẩn bị các gói nén theo [README của dự án](../README.md#6-cài-đặt), rồi chạy từ thư mục gốc.
+Mở Docker Desktop và chạy từ thư mục gốc. [Cài đặt](../README.md#6-cài-đặt)
 
 ```powershell
-docker compose up -d --build jupyter dashboard
+docker compose up -d --build
 docker compose exec jupyter python -u -m pipeline.flow
 ```
 

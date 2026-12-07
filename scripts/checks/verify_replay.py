@@ -15,7 +15,7 @@ from eta.dataset import load_accept_prereg
 from eta.features import load_schema
 from lakehouse import PROJECT_ROOT, replay
 from lakehouse.common import create_spark, parse_timestamp
-from lakehouse.notebooks import load_notebook_steps
+from lakehouse.etl import read_bronze_csv, split_silver
 
 
 STATUSES = ("OPEN", "DELIVERED", "DELIVERY_ONLY", "INVALID_TIMELINE")
@@ -98,7 +98,7 @@ def demonstrate_recovery(spark: SparkSession, raw: DataFrame, source: Path, ware
 
 
 def compare_batch(spark: SparkSession, raw: DataFrame, warehouse: Path) -> dict:
-    batch, rejected = load_notebook_steps().split_silver(raw)
+    batch, rejected = split_silver(raw)
     baseline = batch.unionByName(rejected.drop("reject_reason"))
     gps_visible = parse_timestamp("accept_gps_time") <= F.col("accept_ts")
     baseline = baseline.withColumn("accept_gps_ts", F.when(gps_visible, parse_timestamp("accept_gps_time")))
@@ -143,7 +143,7 @@ def verify_replay(spark: SparkSession, source: Path, warehouse: Path, *, batch_h
     if checksum != prereg["data"]["sha256"] or os.getenv("DATA_YEAR", "2022") != year:
         raise ValueError("Verification requires the registered Yantai source and year")
     warehouse.mkdir(parents=True, exist_ok=False)
-    raw = load_notebook_steps().read_bronze_csv(spark, source.resolve().as_uri())
+    raw = read_bronze_csv(spark, source.resolve().as_uri())
     latest = raw.select(
         F.max(parse_timestamp("accept_time")).cast("string").alias("acceptance"),
         F.max(parse_timestamp("delivery_time")).cast("string").alias("delivery"),

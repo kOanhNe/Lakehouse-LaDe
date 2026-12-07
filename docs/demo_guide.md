@@ -2,7 +2,7 @@
 
 ## Chuẩn bị trước buổi demo
 
-Khởi động chế độ nhẹ theo [README](../README.md#63-khởi-động-chế-độ-nhẹ-khuyến-nghị).
+Khởi động bộ dịch vụ mặc định theo [README](../README.md#6-cài-đặt).
 Chạy trước batch và replay để buổi demo tập trung vào dữ liệu đọc lại
 từ hệ thống. Lần build đầu cần tải dependency và có thể mất nhiều phút.
 

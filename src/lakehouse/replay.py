@@ -16,7 +16,7 @@ from uuid import uuid4
 from pyspark.sql import DataFrame, SparkSession, functions as F
 
 from lakehouse.common import create_spark, parse_timestamp, require_unique_orders
-from lakehouse.notebooks import load_notebook_steps
+from lakehouse.etl import read_bronze_csv
 
 
 BRONZE_EVENTS = "bronze_events"
@@ -266,7 +266,7 @@ def run_replay(
             if until == cursor and not verify:
                 return {**state, "batches": 0}
 
-        raw = load_notebook_steps().read_bronze_csv(spark, source.as_uri())
+        raw = read_bronze_csv(spark, source.as_uri())
         require_unique_orders(raw)
         issues_path = warehouse / TIMESTAMP_ISSUES
         if not issues_path.exists():

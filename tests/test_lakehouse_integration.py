@@ -21,9 +21,9 @@ def integration_spark():
     with urlopen(f"{api.rstrip('/')}/health", timeout=10) as response:
         assert response.status == 200
 
-    from pipeline.flow import steps
+    from lakehouse.common import create_spark
 
-    spark = steps.get_spark("lakehouse-integration")
+    spark = create_spark("lakehouse-integration")
     spark.sparkContext.setLogLevel("ERROR")
     try:
         yield spark
@@ -33,8 +33,8 @@ def integration_spark():
 
 @pytest.fixture
 def isolated_warehouse(integration_spark, monkeypatch):
-    from pipeline import run_state
-    from pipeline.flow import steps
+    from lakehouse import config, serving
+    from pipeline import flow, run_state
 
     spark = integration_spark
     prefix = f"ct_{uuid4().hex[:12]}"
@@ -43,12 +43,12 @@ def isolated_warehouse(integration_spark, monkeypatch):
 
     for name in ("BRONZE", "SILVER", "REJECTED", "DIM", "FACT", "PRED", "RUN_INFO",
                  "ETA_SAFE", "ETA_SAFE_METRICS", "ETA_PAPER", "ETA_PAPER_METRICS"):
-        monkeypatch.setattr(steps, name, uri + getattr(steps, name).split("/")[-1])
-    monkeypatch.setattr(steps, "DIMS", {name: uri + path.split("/")[-1] for name, path in steps.DIMS.items()})
+        monkeypatch.setattr(config, name, uri + getattr(config, name).split("/")[-1])
+    monkeypatch.setattr(config, "DIMS", {name: uri + path.split("/")[-1] for name, path in config.DIMS.items()})
     monkeypatch.setattr(run_state, "LOCK", f"lakehouse.integration.{prefix}")
     monkeypatch.setattr(run_state, "TABLE", f"{prefix}_runs")
     table_names.add(run_state.TABLE)
-    write_mysql = steps.write_mysql
+    write_mysql = serving.write_mysql
 
     def write(frame, table, *, run_id=None):
         name = f"{prefix}_{table}"
@@ -56,22 +56,22 @@ def isolated_warehouse(integration_spark, monkeypatch):
         return write_mysql(frame, name, run_id=run_id)
 
     def read(table):
-        return spark.read.format("jdbc").options(**steps._jdbc()).option("dbtable", f"{prefix}_{table}").load()
+        return spark.read.format("jdbc").options(**serving.mysql_jdbc_options()).option("dbtable", f"{prefix}_{table}").load()
 
     def latest_run():
         query = (
             f"(SELECT run_id, status, stage, owner_connection = IS_USED_LOCK('{run_state.LOCK}') AS owns_lock "
             f"FROM {run_state.TABLE} ORDER BY seq DESC LIMIT 1) latest"
         )
-        row = spark.read.format("jdbc").options(**steps._jdbc()).option("dbtable", query).load().first()
+        row = spark.read.format("jdbc").options(**serving.mysql_jdbc_options()).option("dbtable", query).load().first()
         return row.asDict() if row else None
 
-    monkeypatch.setattr(steps, "write_mysql", write)
-    monkeypatch.setattr(steps, "get_spark", lambda: spark)
+    monkeypatch.setattr(serving, "write_mysql", write)
+    monkeypatch.setattr(flow, "create_spark", lambda _name: spark)
     try:
         yield spark, read, latest_run
     finally:
-        connection = run_state.connect(spark, steps._jdbc())
+        connection = run_state.connect(spark, serving.mysql_jdbc_options())
         try:
             for name in table_names:
                 run_state.execute(connection, f"DROP TABLE IF EXISTS {name}")
@@ -106,11 +106,11 @@ def delivery_rows():
 
 
 def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_path, write_lade_csv, monkeypatch):
-    from eta.intervals import AcceptEtaIntervalModel
-    from pipeline import flow
     from dashboard.serving import TABLES, load_snapshot
+    from eta.intervals import AcceptEtaIntervalModel
+    from lakehouse import baseline, config, serving
+    from pipeline import flow
 
-    steps = flow.steps
     spark, read, latest_run = isolated_warehouse
     rows = delivery_rows()
     path = write_lade_csv(tmp_path / "orders.csv", rows)
@@ -123,14 +123,14 @@ def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_pa
 
         bronze, silver, rejected, history, fact = [
             spark.read.format("delta").load(path)
-            for path in (steps.BRONZE, steps.SILVER, steps.REJECTED, steps.DIM, steps.FACT)
+            for path in (config.BRONZE, config.SILVER, config.REJECTED, config.DIM, config.FACT)
         ]
         assert {r.order_id for r in bronze.select("order_id").collect()} == {r["order_id"] for r in rows}
         assert rejected.select("order_id", "reject_reason").first() == ("zero", "non_positive_duration")
         assert silver.count() == fact.count() == len(rows) - 1
         assert fact.select("order_id").distinct().count() == fact.count()
         assert [r.region_id for r in history.orderBy("effective_date").collect()] == [10, 20, 10]
-        assert spark.read.format("delta").load(steps.DIMS["dim_aoi"]).count() == 2
+        assert spark.read.format("delta").load(config.DIMS["dim_aoi"]).count() == 2
         assert fact.filter("courier_sk IS NULL OR region_sk IS NULL OR aoi_sk IS NULL").count() == 0
         state = latest_run()
         assert (state["status"], state["run_id"]) == ("COMPLETED", result["run_id"])
@@ -160,25 +160,25 @@ def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_pa
         assert set(eta_metrics.split) == {"validation"}
         assert set(eta_metrics.evaluation_scope) == {"rolling_validation"}
         assert set(eta_metrics.score_start) == {result["eta_safe"]["score_start"]}
-        predictions = spark.read.format("delta").load(steps.PRED)
+        predictions = spark.read.format("delta").load(config.PRED)
         assert predictions.filter("order_id = '08-0' AND distance_km IS NULL AND delivery_minutes > 1440").count() == 1
         assert predictions.count() == result["gold"]["test_rows"] == 48
         assert result["gold"]["unavailable_train_labels"] == 1
         spark_metrics = tables["ml_metrics"]
-        assert set(spark_metrics.loc[spark_metrics.cohort.eq(steps.SPARK_TEST_ALL), "n"]) == {48}
-        assert set(spark_metrics.loc[spark_metrics.cohort.eq(steps.SPARK_TEST_SHORT), "n"]) == {47}
+        assert set(spark_metrics.loc[spark_metrics.cohort.eq(baseline.SPARK_TEST_ALL), "n"]) == {48}
+        assert set(spark_metrics.loc[spark_metrics.cohort.eq(baseline.SPARK_TEST_SHORT), "n"]) == {47}
         return [r.asDict() for r in fact.select("order_id", "courier_sk", "region_sk", "aoi_sk").orderBy("order_id").collect()]
 
     first = flow.delivery_pipeline(interval_deadline_minutes=360.)
     keys = validate(first)
-    write = steps.write_mysql
+    write = serving.write_mysql
     with monkeypatch.context() as faults:
         def break_serving(frame, table, *, run_id=None):
             if table == "agg_region_daily":
                 raise RuntimeError("injected failure after one serving table was written")
             return write(frame, table, run_id=run_id)
 
-        faults.setattr(steps, "write_mysql", break_serving)
+        faults.setattr(serving, "write_mysql", break_serving)
         with pytest.raises(RuntimeError, match="injected failure"):
             flow.delivery_pipeline()
     failed = latest_run()
@@ -196,11 +196,11 @@ def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_pa
 
 def test_mysql_lock_loss_is_visible_and_next_attempt_recovers(isolated_warehouse):
     from dashboard.serving import snapshot_status
+    from lakehouse.serving import mysql_jdbc_options
     from pipeline import run_state
-    from pipeline.flow import steps
 
     spark, _read, latest_run = isolated_warehouse
-    jdbc = steps._jdbc()
+    jdbc = mysql_jdbc_options()
     with pytest.raises(Exception, match="closed"):
         with run_state.track_run(spark, jdbc, str(uuid4())) as active:
             running = latest_run()
