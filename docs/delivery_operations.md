@@ -49,13 +49,12 @@ task replay hiện có rồi gọi task công bố ở đúng mốc vừa hoàn 
 
 ## Chạy lại
 
-Sau khi Spark, Prefect và MinIO sẵn sàng, tạo artifact Phase 1 rồi chạy
-demo hai mốc vào thư mục mới. Cần cả `predictions.csv` để đối chiếu
-với các phân vị đã công bố.
+Sau khi Spark, Prefect và MinIO sẵn sàng, nạp artifact V3 đã khóa và
+chạy demo hai mốc vào thư mục mới. Dùng `predictions.csv` đi kèm để
+đối chiếu với các phân vị đã công bố. [Chuẩn bị artifact](ml_hand_calculation.md#chạy-từ-clone-mới)
 
 ```powershell
-docker compose exec jupyter python -m scripts.experiments.run_eta_v3 --output reports/v3/models
-docker compose exec jupyter python -m scripts.checks.verify_delivery_operations --models reports/v3/models --output reports/v3/phase3-rerun --minio-prefix s3a://lakehouse/v3-operations-verification
+docker compose exec -T jupyter python -m scripts.checks.verify_delivery_operations --models reports/v3/refactor/frozen-model --output reports/v3/phase3-rerun --minio-prefix s3a://lakehouse/v3-operations-verification
 ```
 
 Để chạy từng mốc và xem trong trang **Điều phối mô phỏng** với cấu
@@ -63,14 +62,14 @@ hình Compose mặc định, dùng checkpoint mới tại `reports/v3/replay`.
 Giữ cùng đường dẫn checkpoint và prefix cho lần tiến mốc.
 
 ```powershell
-docker compose exec jupyter python -m pipeline.delivery_operations_flow --source data/delivery_yt.csv --warehouse reports/v3/replay --models reports/v3/models --until 2022-09-13T10:00:00 --batch-hours 2400 --minio-prefix s3a://lakehouse/v3-operations --verify
-docker compose exec jupyter python -m pipeline.delivery_operations_flow --source data/delivery_yt.csv --warehouse reports/v3/replay --models reports/v3/models --until 2022-11-05T22:31:01 --batch-hours 2400 --verify
+docker compose exec -T jupyter python -m pipeline.delivery_operations_flow --source data/delivery_yt.csv --warehouse reports/v3/replay --models reports/v3/refactor/frozen-model --until 2022-09-13T10:00:00 --batch-hours 2400 --minio-prefix s3a://lakehouse/v3-operations --verify
+docker compose exec -T jupyter python -m pipeline.delivery_operations_flow --source data/delivery_yt.csv --warehouse reports/v3/replay --models reports/v3/refactor/frozen-model --until 2022-11-05T22:31:01 --batch-hours 2400 --verify
 ```
 
 Có thể mở lại kết quả đã lưu ở cổng Streamlit khi cổng 8501 đang trống.
 
 ```powershell
-docker compose run --rm --no-deps --service-ports -e V3_REPLAY_DIR=/reports/v3/phase3-verification/replay dashboard
+docker compose run --rm --no-deps --service-ports -e V3_REPLAY_DIR=/reports/v3/phase3-rerun/replay dashboard
 ```
 
 ## Demo trên CSV Yantai

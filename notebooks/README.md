@@ -5,8 +5,8 @@ dự án Docker thực hành có volume riêng. Dừng dự án đang dùng cùn
 trước khi mở dự án thực hành. Chạy các cell theo thứ tự trong từng kernel.
 
 ~~~powershell
-docker compose -p lade-notebooks up -d --build
-docker compose -p lade-notebooks exec -T jupyter python -m pipeline.flow
+docker compose -p lade-notebooks up -d --build jupyter
+docker compose -p lade-notebooks exec -T jupyter python -m scripts.checks.capture_spark_fit
 docker compose -p lade-notebooks exec jupyter jupyter server list
 ~~~
 
@@ -21,9 +21,9 @@ docker compose -p lade-notebooks exec jupyter jupyter server list
 | [06 · ETA lúc nhận](06_eta_accept.ipynb) | CSV/Bronze, LightGBM batch, V3 đã khóa, 21 feature, conformal và điều phối |
 | [07 · Protocol P](07_eta_paper.ipynb) | Quỹ đạo thật, cửa sổ, nhãn còn lại và giới hạn nhìn trước |
 
-Notebook 04 cần artifact Spark được trích trong lần fit batch thật.
-Notebook 06 cần ba artifact V3 đã khóa và hồ sơ nghiệm thu. Đường dẫn, cách
-đọc và bài giải nằm trong [tài liệu tính tay](../docs/ml_hand_calculation.md).
+Lệnh capture tạo cả batch và artifact Spark cho Notebook 04. Notebook 06
+dùng model V3 đã khóa và các ledger nghiệm thu. Notebook 07 đọc Bronze
+và metric Protocol P của cùng batch. [Chuẩn bị artifact và chạy 18 bài](../docs/ml_hand_calculation.md#chạy-từ-clone-mới)
 
 ## Chạy từng tầng
 

@@ -106,17 +106,25 @@ Batch → Protocol P → Gold Fact và Spark baseline → MySQL. Xem Prefect t�
 và Dashboard tại [localhost:8501](http://localhost:8501). MinIO Console
 dùng cổng 19001. MySQL ở cổng 3306.
 
-Replay riêng dùng một thư mục checkpoint mới. Operations dùng các artifact
-V3 có sẵn tại `reports/v3/models` và checkpoint riêng. Lệnh tái lập model
-chỉ dành cho một lần nghiên cứu mới, với thư mục kết quả mới.
+Replay riêng dùng một thư mục checkpoint mới. Demo Operations dùng
+artifact V3 đã khóa và đã kiểm SHA-256 tại `reports/v3/refactor/frozen-model`.
+[Chuẩn bị artifact](docs/ml_hand_calculation.md#chạy-từ-clone-mới)
 
 ~~~powershell
 docker compose exec -T jupyter python -m lakehouse.replay --source data/delivery_yt.csv --warehouse reports/v3/replay-check --until 2022-09-13T10:00:00 --verify
-docker compose exec -T jupyter python -m pipeline.delivery_operations_flow --source data/delivery_yt.csv --warehouse reports/v3/replay --models reports/v3/models --until 2022-09-13T10:00:00 --batch-hours 2400 --minio-prefix s3a://lakehouse/v3-operations --verify
-docker compose exec -T jupyter python -m scripts.experiments.run_eta_v3 --output reports/v3/reproduced-models
+docker compose exec -T jupyter python -m pipeline.delivery_operations_flow --source data/delivery_yt.csv --warehouse reports/v3/replay --models reports/v3/refactor/frozen-model --until 2022-09-13T10:00:00 --batch-hours 2400 --minio-prefix s3a://lakehouse/v3-operations --verify
 ~~~
 
 [CLI và tùy chọn batch](pipeline/README.md) · [Incremental ETL](docs/incremental_etl.md) · [Delivery Operations](docs/delivery_operations.md)
+
+### Tái lập huấn luyện V3
+
+Khi cần kiểm lại quá trình huấn luyện, đặt output vào một thư mục mới.
+Đường dẫn model của demo vẫn trỏ tới artifact đã khóa.
+
+~~~powershell
+docker compose exec -T jupyter python -m scripts.experiments.run_eta_v3 --output reports/v3/reproduced-models
+~~~
 
 ## 8. Giới hạn
 

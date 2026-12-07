@@ -13,24 +13,63 @@ bằng `assert`. Mọi giờ dưới đây theo Yantai, `Asia/Shanghai`.
 | `eta_model.json` | `19f593445011b4a4f686e4f3ca7eb5ef8d90e5f04a0f9d8cebe595b6253e07ea` |
 | `predictions.csv` | `a8a99ab0df341d394ec593fe8ce74c95e889c66541477f0fb9b77aeab23ce67d` |
 | `summary.json` | `a68adb0e383b04b8f503d500fa283d7c1dfd07ed943711ea1b71c3b3a1dc221d` |
-| Spark baseline | Batch chạy lại `a4236cdb87a5473d95a075cfb5580d6d`, 169.412 đơn fit với nhãn kịp thời, 36.625 đơn chấm từ 01/10/2022, GBT 40 cây, độ sâu 5, step 0,10, seed 42 |
+| Spark baseline | Lượt minh họa `a4236cdb87a5473d95a075cfb5580d6d`, 169.412 đơn fit với nhãn kịp thời, 36.625 đơn chấm từ 01/10/2022, GBT 40 cây, độ sâu 5, step 0,10, seed 42 |
 | LightGBM batch | `protocol_b_queue_history`, cửa sổ phát triển cuối 13–24/09/2022, tối đa 12 truy vấn mỗi shipper/ngày, 7.610 nhãn mỗi seed |
 | Operations | Prediction Log và Delivery Evaluation ở `reports/v3/defense-evidence/operations`, 372 đơn ghi tại 10:00 ngày 13/09 |
 
-Notebook 06 mặc định nạp bản sao đã kiểm tra SHA trong
-`reports/v3/refactor/frozen-model`. Có thể đặt `LADE_V3_MODELS` tới thư
-mục ba artifact đã nghiệm thu. Dùng lại file khóa khi học. Notebook 04
-nạp `example.json`, `lr/` và `gbt/` của đúng lần chạy batch ở
-`reports/v3/refactor/spark-fit`. Có thể đổi thư mục bằng
-`LADE_SPARK_FIT_DIR`. Trong hồ sơ kiểm chứng cục bộ,
-`reports/v3/refactor/verify_full_batch.py` gọi flow thật và giữ hai model
-cùng một vector chấm. Để chụp một lượt mới, dùng kho Docker mới, lưu
-các model và vector do `train_spark_baseline` trả về ngay trong lần fit
-đó. Đường dẫn `reports/v3` phục vụ lưu artifact ngoài Git. SHA-256
-của `spark-fit/example.json` là
+### Chạy từ clone mới
+
+Chuẩn bị sáu tệp V3 trong `lakehouse-v3-locked-inputs.zip` của hồ sơ bàn
+giao. Các đường dẫn sau tính từ gốc repo. ZIP chứa thêm
+`reports/v3/locked-inputs-sha256.json` để kiểm tra từng tệp sau giải nén.
+
+| Đường dẫn ngoài Git | Cách có tệp |
+| --- | --- |
+| `reports/v3/refactor/frozen-model/{eta_model.json,predictions.csv,summary.json}` | Sao đúng ba tệp Phase 1 đã khóa |
+| `reports/v3/defense-evidence/acceptance/ml_verification.json` | Sao biên bản SHA-256 của Final Acceptance |
+| `reports/v3/defense-evidence/operations/{prediction_log.csv,delivery_evaluation.csv}` | Sao hai bảng đối soát của demo nghiệm thu |
+| `reports/v3/refactor/spark-fit/{example.json,lr/,gbt/}` và `reports/v3/refactor/spark-fit-checksums.json` | Lệnh `capture_spark_fit` dưới đây tạo trong chính lượt batch của clone |
+
+Từ gốc clone, giải nén gói V3 rồi xác minh checksum trước khi nạp model.
+
+```powershell
+Expand-Archive -LiteralPath 'D:/path/lakehouse-v3-locked-inputs.zip' -DestinationPath .
+$checksums = Get-Content -Raw reports/v3/locked-inputs-sha256.json | ConvertFrom-Json
+foreach ($entry in $checksums.PSObject.Properties) {
+    $path = Join-Path 'reports/v3' $entry.Name
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $entry.Value) {
+        throw "SHA-256 không khớp $path"
+    }
+}
+```
+
+Khởi động một dự án Compose mới với volume MinIO và MySQL riêng. Dùng
+tên dự án khác nếu tên dưới đã được dùng. Chọn cổng rảnh hoặc dừng dự án
+đang giữ cùng cổng. Lệnh capture chạy đủ batch và lưu hai model Spark
+cùng vector của một đơn test, với run ID trùng bảng MySQL vừa công bố.
+
+```powershell
+docker compose -p lade-notebook-review up -d --build jupyter
+docker compose -p lade-notebook-review exec -T jupyter python -m scripts.checks.capture_spark_fit
+docker compose -p lade-notebook-review exec jupyter jupyter server list
+```
+
+Mở Jupyter và chọn **Run All** theo thứ tự [Notebook 04](../notebooks/04_fact.ipynb)
+(bài 9–10), [Notebook 06](../notebooks/06_eta_accept.ipynb)
+(bài 1–8, 11–16, 18) và [Notebook 07](../notebooks/07_eta_paper.ipynb)
+(bài 17). Notebook 04 kiểm checksum toàn bộ fit rồi đối chiếu run ID
+với MySQL. Notebook 06 kiểm nguồn, cấu hình và ba artifact V3 theo biên
+bản nghiệm thu. Notebook 07 đọc Bronze và metric Protocol P của batch.
+Giữ nguyên lượt MySQL trong khi chạy ba notebook.
+
+Lượt Spark mới có run ID và checksum riêng. Để giữ nhiều lượt, đặt
+`--output reports/v3/refactor-review-2/spark-fit` trong một thư mục cha
+mới, rồi đặt `LADE_SPARK_FIT_DIR` trong kernel trỏ tới thư mục fit đó.
+`LADE_V3_MODELS` có thể trỏ tới bản sao khác của ba tệp V3 đã khóa.
+Lượt minh họa ghi trên có SHA-256 của `spark-fit/example.json` là
 `bcdeac013598b2287ff33f2bc921d9450c0272ab4a2ec7e2982c5fdd9cb23a36`.
-Checksum từng tệp model nằm trong `reports/v3/refactor/spark-fit-checksums.json`.
-[Notebook 04](../notebooks/04_fact.ipynb) · [Notebook 06](../notebooks/06_eta_accept.ipynb)
+Phần capture đã có trong Git. `verify_full_batch.py` ngoài Git lưu
+phép đối chiếu lịch sử với báo cáo batch nghiệm thu. [Script capture](../scripts/checks/capture_spark_fit.py)
 
 ## Bài 1 · Tính nhãn
 

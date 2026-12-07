@@ -5,17 +5,20 @@
 Khởi động bộ dịch vụ mặc định theo [README](../README.md#6-cài-đặt).
 Chạy trước batch và replay để buổi demo tập trung vào dữ liệu đọc lại
 từ hệ thống. Lần build đầu cần tải dependency và có thể mất nhiều phút.
+Demo dùng ba artifact V3 đã khóa tại `reports/v3/refactor/frozen-model`.
+Chuẩn bị và đối chiếu SHA-256 theo [hướng dẫn artifact](ml_hand_calculation.md#chạy-từ-clone-mới).
 
 ```powershell
 Get-FileHash data/delivery_yt.csv -Algorithm SHA256
 docker compose exec -T jupyter python -u -m pipeline.flow
-docker compose exec -T jupyter python -m scripts.experiments.run_eta_v3 --output reports/v3/models
-docker compose exec -T jupyter python -m scripts.checks.verify_delivery_operations --models reports/v3/models --output reports/v3/defense-demo --minio-prefix s3a://lakehouse/v3-defense
+docker compose exec -T jupyter python -m scripts.checks.verify_delivery_operations --models reports/v3/refactor/frozen-model --output reports/v3/defense-demo --minio-prefix s3a://lakehouse/v3-defense
 ```
 
-Dùng đường dẫn output mới cho mỗi lượt train hoặc demo hai mốc. Xem
-`demo_before.json` và `demo_after.json` trong thư mục đầu ra. Chạy
-dashboard trỏ vào snapshot đã lưu khi cổng 8501 trống.
+Dùng đường dẫn output mới cho mỗi demo hai mốc. Huấn luyện lại V3 là
+lượt tái lập riêng với [thư mục output mới](../README.md#tái-lập-huấn-luyện-v3).
+Hai tệp `demo_before.json` và `demo_after.json` nằm trong thư mục đầu ra.
+Để xem snapshot đã lưu, chạy dashboard với đường dẫn tương ứng khi cổng
+8501 trống.
 
 ```powershell
 docker compose run --rm --no-deps --service-ports -e V3_REPLAY_DIR=/reports/v3/defense-demo/replay dashboard
@@ -31,7 +34,7 @@ trong `example_lifecycle.csv`.
 | --- | --- | --- |
 | 0:00–0:45 | CSV hoặc Notebook 00 | Một dòng là một đơn có mã duy nhất. Hai timestamp trong CSV sẽ được phát thành hai sự kiện ở luồng incremental. |
 | 0:45–1:45 | Prefect và **Phân tích lịch sử** | Chỉ ra lượt batch hoàn tất, số dòng Bronze/Silver/Rejected/Fact và đối chiếu tổng serving 206.062 đơn hợp lệ. |
-| 1:45–2:45 | **Kết quả Prefect trên CSV lịch sử** và `models/summary.json` | Batch Dashboard có MAE **107,62 phút** trung bình ba seed trên 7.610 đơn. Mở `summary.json` để trình bày **94,85 phút** của Phase 1 P50 trên 12.504 nhãn và độ phủ khoảng 80% là 83,08%. |
+| 1:45–2:45 | **Kết quả Prefect trên CSV lịch sử** và `frozen-model/summary.json` | Batch Dashboard có MAE **107,62 phút** trung bình ba seed trên 7.610 đơn. Mở `summary.json` để trình bày **94,85 phút** của Phase 1 P50 trên 12.504 nhãn và độ phủ khoảng 80% là 83,08%. |
 | 2:45–3:45 | `demo_before.json` và **Điều phối mô phỏng** | Mốc 10:00 có 383 đơn mở, 372 dự đoán được ghi và 20 đơn được đề xuất. Đến mốc cuối, 372 dự đoán đã được đối soát và MAE P50 của nhóm này là **140,09 phút**. |
 | 3:45–5:00 | Tra mã `2707255` | Đọc giờ nhận 09:52, giờ ghi dự đoán 10:00, giờ giao hôm sau và mốc đối soát. Tính tay `abs(1.945 − 1.396,61) = 548,39` phút rồi đối chiếu bảng. |
 
