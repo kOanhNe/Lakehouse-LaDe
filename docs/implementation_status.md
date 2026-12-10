@@ -1,8 +1,8 @@
 # Trạng thái triển khai
 
 Pipeline batch kế thừa đợt ổn định ở commit `488db2e`. Prefect chạy tám
-bước từ Bronze đến MySQL và nạp thân hàm từ các cell `pipeline-step` khi
-khởi động. [Notebook nguồn](../notebooks/README.md#sửa-và-chạy-các-bước-notebook)
+bước từ Bronze đến MySQL. Nhánh refactor dùng import Python trực tiếp cho
+ETL, baseline, ETA batch và serving. [Flow và các bước](../pipeline/flow.py)
 
 Luồng V3 có báo cáo riêng cho [ETA lúc nhận](eta/phase1_ml_correctness.md),
 [replay tăng dần](incremental_etl.md) và [điều phối giao hàng](delivery_operations.md).
@@ -52,7 +52,7 @@ khi hiển thị. [Quy tắc ghi và phục hồi](delivery_operations.md#quy-t�
 
 ## Kiểm thử
 
-Lệnh và yêu cầu môi trường nằm trong [README](../README.md#10-kiểm-tra-và-test).
+Lệnh và yêu cầu môi trường nằm trong [README](../README.md#9-kiểm-tra-và-test).
 Chạy marker `not integration` trước. Bộ unit kiểm tra hợp đồng nguồn, phân tách
 Silver/Rejected, SCD2, các khóa dimension, fact, tổng hợp serving, trạng thái
 dashboard và các phụ thuộc tương lai của Protocol P.
@@ -88,6 +88,23 @@ mất kết nối và ghi nhận lần chạy bị gián đoạn.
 
 Không cộng lặp Windows và Jupyter. Bằng chứng và lệnh tái lập nằm
 trong [nghiệm thu cuối V3](v3_acceptance.md).
+
+### Refactor Acceptance
+
+Commit `60d508c` đạt **70 non-integration và 6 integration** trên Docker
+cô lập. So ID test trong JUnit với V3 cho thấy hai ca bỏ đi là
+`test_pipeline_notebook_definitions_compile` và
+`test_notebook_loader_skips_unmarked_examples`, thuộc Notebook Loader
+đã xóa. Tất cả ca nghiệp vụ và sáu ca integration giữ nguyên.
+
+Lượt `60d508c` chạy đủ tám notebook và đối soát batch, replay, Dashboard
+cùng checksum V3. Lượt chuẩn bị review tại `7fd7608` chạy batch với
+MinIO và MySQL mới, rồi hoàn thành 18 bài trong Notebook 04, 06 và 07.
+Notebook 04 kiểm SHA-256 của 11 tệp Spark và đối chiếu với đúng run ID.
+
+Hồ sơ bàn giao có `verification-summary.json`, `refactor-counts.json`,
+JUnit hồi quy và JUnit của ba notebook chạy từ clone. Demo nạp model đã
+khóa. [Chuẩn bị artifact và chạy lại bài tính tay](ml_hand_calculation.md#chạy-từ-clone-mới)
 
 ### Hồi quy Phase 3 trước Final Acceptance
 

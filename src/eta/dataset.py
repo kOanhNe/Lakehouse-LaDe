@@ -14,6 +14,7 @@ import pandas as pd
 import yaml
 
 from lakehouse import PROJECT_ROOT
+from lakehouse.config import SOURCE_COLUMNS
 
 from .features import (
     acceptance_distance, build_observed_accept_features, haversine_km, load_schema, role_columns,
@@ -52,12 +53,6 @@ OBSERVED_ACCEPT_VARIANTS = {
 }
 ACCEPT_VARIANTS = {**REGISTERED_ACCEPT_VARIANTS, **OBSERVED_ACCEPT_VARIANTS}
 FLOW_ACCEPT_VARIANT = QUEUE_HISTORY_VARIANT
-
-SOURCE_COLUMNS = [
-    "order_id", "region_id", "city", "courier_id", "lng", "lat", "aoi_id", "aoi_type",
-    "accept_time", "accept_gps_time", "accept_gps_lng", "accept_gps_lat", "delivery_time",
-    "delivery_gps_time", "delivery_gps_lng", "delivery_gps_lat", "ds",
-]
 
 
 def read_lade_csv(path: str | Path, year: int = 2022) -> pd.DataFrame:

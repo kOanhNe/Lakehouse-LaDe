@@ -53,7 +53,7 @@ Trong phép xấp xỉ, biến thể dùng lịch sử giảm MAE từ 97,26 xu�
 - Các bảng dùng một seed (42). Với Protocol P gốc, ba seed chênh nhau dưới 0,03 phút MAE.
 - Bản PIT dùng lại nhóm đơn theo mã ngày `ds` từ CSV, thứ tự giao trên quỹ đạo đã làm sạch, `ndone` và bước `clean` dùng `shift(-1)`. Luật lấy mẫu theo cửa sổ 24 đơn vẫn dùng thứ tự giao và nhãn. Ảnh hưởng của các nguồn này chưa được định lượng.
 - Mục 3 dùng pandas và LightGBM. Biến thể lịch sử chỉ xét các đơn thuộc cohort đã lọc theo thời lượng, dùng trung bình toàn train khi shipper thiếu lịch sử và cập nhật từ các lần giao quan sát được trong test. MAE của Spark LR/GBT với từng biến thể chưa được đo.
-- Chưa đo lại Protocol B (A-lite so với B đã có trong [analysis_limits.md](analysis_limits.md#2-tập-truy-vấn-của-a-lite--b-prereg-yaml)).
+- Chưa đo lại Protocol B (A-lite so với B đã có trong [analysis_limits.md](analysis_limits.md#2-tập-truy-vấn-của-a-lite--b-preregyaml)).
 
 ## Chạy lại
 

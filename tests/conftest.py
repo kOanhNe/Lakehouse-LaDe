@@ -22,7 +22,7 @@ def local_spark():
 @pytest.fixture
 def write_lade_csv():
     import csv
-    from eta.dataset import SOURCE_COLUMNS
+    from lakehouse.config import SOURCE_COLUMNS
 
     def write(path, overrides, columns=SOURCE_COLUMNS):
         with path.open("w", encoding="utf-8", newline="") as output:

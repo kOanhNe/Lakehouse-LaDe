@@ -1,40 +1,41 @@
-# Notebook từ dữ liệu gốc đến ETA
+# Notebook từ CSV đến ETA
 
-**Để giải thích một dự đoán**, mở notebook 06. Notebook đọc file Yantai, kiểm tra checksum, đếm đơn qua từng bước và lần theo lá cây LightGBM để đối chiếu với `predict()`. Phần khoảng ETA lưu và nạp lại mô hình, truyền thông tin của một đơn tại lúc nhận rồi tính tay cận 80% và cờ trễ. Khi chạy ngoài Docker, dùng kernel từ môi trường đã cài repo với `pip install -e .`. [Đối chiếu tính tay](06_eta_accept.ipynb)
-
-## File đầu vào và thứ tự xem
-
-| Notebook theo thứ tự trình bày | Đọc từ | Xem được |
-| --- | --- | --- |
-| [00 · Kiểm kê dữ liệu](00_data_audit.ipynb) | `data/delivery_yt.csv` | Header, mẫu dòng gốc và báo cáo chất lượng. Bước này phục vụ audit. |
-| [01 · Bronze](01_ingest_bronze.ipynb) | CSV ở MinIO hoặc bản file trong Jupyter | Đường dẫn thực tế được chọn, kiểm tra khóa và các cột gốc trong Delta. |
-| [02 · Silver và Rejected](02_transform_silver.ipynb) | `delivery_bronze` | Quy tắc tách hai bảng, phép tính thời lượng và lý do từ chối. |
-| [03 · Năm dimension](03_dim_courier_silver.ipynb) | `delivery_silver` | Lịch sử shipper SCD2 rồi đến vùng, AOI, ngày và giờ. |
-| [04 · Fact và Spark LR/GBT](04_fact.ipynb) | Silver, năm dimension và các sự kiện từ Bronze | Ghép fact, dựng lịch sử tại lúc nhận, chọn nhãn đã biết và chấm baseline Spark trên toàn bộ Fact sau ngày cắt. |
-| [05 · Serving](05_serving.ipynb) | Fact, dự đoán Spark, ngưỡng đơn trễ và dimension | Bảng MySQL và số dòng đã đối soát. |
-| [06 · ETA lúc nhận](06_eta_accept.ipynb) | CSV để trình bày. Bronze khi chạy qua Prefect. | Mẫu tại lúc nhận, hàng chờ và lịch sử gần đây, phép tính tay và điểm trên cửa sổ validation cuối. |
-| [07 · ETA còn lại](07_eta_paper.ipynb) | Bảy cột của Bronze | Làm sạch quỹ đạo, cohort 1–120 phút và kết quả tái lập Protocol P. |
-
-Prefect chạy Bronze → Silver → dimension → Protocol B → Protocol P → fact và baseline Spark → serving. [Flow](../pipeline/flow.py)
-
-File CSV của repo nằm ở `data/delivery_yt.csv`, được mount tại `/home/jovyan/work/data/delivery_yt.csv` trong Docker. Bronze ưu tiên `s3a://lakehouse/delivery_yt.csv`. Khi file đó thiếu, nó dùng bản đã mount. Notebook 01 in đường dẫn thực tế đã đọc.
-
-## Mở và chạy
-
-Dùng [hướng dẫn bật Docker](../README.md#6-cài-đặt) cho các notebook ghi Delta hoặc MySQL. Lấy URL Jupyter rồi chạy các cell từ trên xuống.
+Các ô trình bày đọc kết quả đã công bố. Bắt đầu bằng một lượt batch trên
+dự án Docker thực hành có volume riêng. Dừng dự án đang dùng cùng cổng
+trước khi mở dự án thực hành. Chạy các cell theo thứ tự trong từng kernel.
 
 ~~~powershell
-docker compose exec jupyter jupyter server list
+docker compose -p lade-notebooks up -d --build jupyter
+docker compose -p lade-notebooks exec -T jupyter python -m scripts.checks.capture_spark_fit
+docker compose -p lade-notebooks exec jupyter jupyter server list
 ~~~
 
-Mỗi notebook có đầu vào, thân hàm xử lý và cell gọi hàm để xem kết quả. Mở notebook tương ứng để đọc cách lọc Silver, tạo đặc trưng, huấn luyện hoặc ghi MySQL. [Thứ tự task](../pipeline/flow.py)
+| Notebook | Đầu vào và nội dung quan sát |
+| --- | --- |
+| [00 · Audit](00_data_audit.ipynb) | CSV gốc, kiểm tra SHA-256, 17 cột, mã đơn và cờ chất lượng |
+| [01 · Bronze](01_ingest_bronze.ipynb) | CSV, schema chuỗi, Delta trên MinIO và độ phủ khóa |
+| [02 · Silver](02_transform_silver.ipynb) | Bronze, kiểu dữ liệu, hai đơn ví dụ, Silver và Rejected |
+| [03 · Dimension](03_dim_courier_silver.ipynb) | Silver, shipper đổi vùng, khóa và khoảng hiệu lực SCD2 |
+| [04 · Gold Fact và Spark](04_fact.ipynb) | Fact, nhãn fit, các vector, hệ số LR và cây GBT của batch thật |
+| [05 · Serving](05_serving.ipynb) | Fact, baseline, KPI, bảng MySQL và run ID |
+| [06 · ETA lúc nhận](06_eta_accept.ipynb) | CSV/Bronze, LightGBM batch, V3 đã khóa, 21 feature, conformal và điều phối |
+| [07 · Protocol P](07_eta_paper.ipynb) | Quỹ đạo thật, cửa sổ, nhãn còn lại và giới hạn nhìn trước |
 
-## Sửa và chạy các bước notebook
+Lệnh capture tạo cả batch và artifact Spark cho Notebook 04. Notebook 06
+dùng model V3 đã khóa và các ledger nghiệm thu. Notebook 07 đọc Bronze
+và metric Protocol P của cùng batch. [Chuẩn bị artifact và chạy 18 bài](../docs/ml_hand_calculation.md#chạy-từ-clone-mới)
 
-Sửa code trong cell có tag `pipeline-step` rồi lưu notebook. Khi khởi động flow, Prefect nạp các cell này vào bộ nhớ và gọi hàm theo thứ tự. Cell xem dữ liệu, tính tay và bấm chạy thử dành cho người mở notebook. `python -m scripts.checks.check_project` kiểm tra cú pháp của các cell định nghĩa.
+## Chạy từng tầng
 
-Chạy các cell ghi bảng khi Prefect đã dừng. Để công bố một lượt kết quả đầy đủ lên dashboard, chạy flow.
+Sửa logic trong các module dùng chung. Để ghi lại từng tầng, gọi hàm của
+tầng đó trong một dự án Docker có kho riêng và chạy theo thứ tự. Batch và
+các bài đọc mẫu dùng cùng schema và phép đối soát.
 
-~~~powershell
-docker compose exec jupyter python -u -m pipeline.flow
-~~~
+| Tầng | Hàm ghi |
+| --- | --- |
+| Bronze, Silver, Dimension, Fact | `ingest_bronze`, `transform_silver`, `build_dim_courier`, `build_star_dimensions`, `build_fact` |
+| Spark baseline | `train_spark_baseline` |
+| ETA tại lúc nhận và Protocol P | `build_eta_safe`, `build_eta_paper` |
+| MySQL | `serve_to_mysql` |
+
+[ETL](../src/lakehouse/etl.py) · [Spark baseline](../src/lakehouse/baseline.py) · [ETA batch](../src/eta/batch_eta.py) · [Serving](../src/lakehouse/serving.py)

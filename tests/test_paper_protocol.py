@@ -1,4 +1,3 @@
-import numpy as np
 import pandas as pd
 
 from eta import paper_protocol as pp

@@ -139,7 +139,7 @@ dựa trên code tạo cohort, mốc ngày, số nhãn, seed và metric tổng h
 Lượt batch `ebd1fee48be74dd5a3ab18366e350fb5` có trạng thái `COMPLETED`,
 stage `serving`, Prefect run `bd0534df-c365-4638-afd8-7a4f764696f4`.
 `eta_safe_metrics` lưu cả ba dòng cùng run ID. Dashboard chọn cùng cohort,
-lấy trung bình và làm tròn đến phút. [Notebook 06](../notebooks/06_eta_accept.ipynb#L590) · [Chọn cửa sổ](../dashboard/insights.py#L84) · [Thẻ MAE](../dashboard/app.py#L324) · [Làm tròn](../dashboard/app.py#L102)
+lấy trung bình và làm tròn đến phút. [Tính ETA batch](../src/eta/batch_eta.py#L55) · [Chọn cửa sổ](../dashboard/insights.py#L84) · [Thẻ MAE](../dashboard/app.py#L324) · [Làm tròn](../dashboard/app.py#L102)
 
 ## Hồi quy và cách tái lập
 

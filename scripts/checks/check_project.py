@@ -10,11 +10,10 @@ from datetime import datetime
 from xml.etree import ElementTree
 
 from lakehouse import PROJECT_ROOT as ROOT
-from lakehouse.notebooks import compile_notebook_steps
+from lakehouse.config import SOURCE_COLUMNS
 
 
 def main():
-    compile_notebook_steps()
     cells = 0
     for path in sorted((ROOT / 'notebooks').glob('*.ipynb')):
         notebook = json.loads(path.read_text(encoding='utf-8'))
@@ -36,7 +35,7 @@ def main():
     types = Counter()
     with (ROOT / 'data/delivery_yt.csv').open(encoding='utf-8', newline='') as handle:
         reader = csv.DictReader(handle)
-        assert len(reader.fieldnames) == 17
+        assert reader.fieldnames == SOURCE_COLUMNS
         for row in reader:
             stats['rows'] += 1
             assert None not in row, f'Extra CSV fields at row {stats["rows"]}'

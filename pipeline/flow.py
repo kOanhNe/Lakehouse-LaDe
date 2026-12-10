@@ -8,64 +8,68 @@ import argparse
 from prefect import flow, get_run_logger, task
 from prefect.runtime import flow_run
 
+from eta import batch_eta
+from lakehouse import baseline, etl, serving
+from lakehouse.common import create_spark
 from pipeline.run_state import track_run
-from lakehouse.notebooks import load_notebook_steps
 
-steps = load_notebook_steps()
+APP_NAME = "Delivery - Prefect pipeline"
 
 
 @task(name="1. Bronze: nạp CSV", retries=1, retry_delay_seconds=30)
 def t_bronze():
-    out = steps.ingest_bronze(steps.get_spark())
+    out = etl.ingest_bronze(create_spark(APP_NAME))
     get_run_logger().info(out)
     return out
 
 
 @task(name="2. Silver: làm sạch + cột phái sinh", retries=1, retry_delay_seconds=30)
 def t_silver(_upstream):
-    out = steps.transform_silver(steps.get_spark())
+    out = etl.transform_silver(create_spark(APP_NAME))
     get_run_logger().info(out)
     return out
 
 
 @task(name="3. SCD2: dim_courier", retries=1, retry_delay_seconds=30)
 def t_dim(_upstream):
-    out = steps.build_dim_courier(steps.get_spark())
+    out = etl.build_dim_courier(create_spark(APP_NAME))
     get_run_logger().info(out)
     return out
 
 
 @task(name="3b. Star: dim_region, dim_aoi, dim_date, dim_hour", retries=1, retry_delay_seconds=30)
 def t_star_dims(_upstream):
-    out = steps.build_star_dimensions(steps.get_spark())
+    out = etl.build_star_dimensions(create_spark(APP_NAME))
     get_run_logger().info(out)
     return out
 
 
 @task(name="4. Gold: fact + huấn luyện ETA", retries=1, retry_delay_seconds=30)
 def t_gold(_upstream, train_end, late_threshold_min, run_id):
-    out = steps.build_fact_and_train(steps.get_spark(), train_end, late_threshold_min, run_id=run_id)
+    fact = etl.build_fact(create_spark(APP_NAME))
+    out, *_ = baseline.train_spark_baseline(fact, train_end, late_threshold_min, run_id=run_id)
     get_run_logger().info(out)
     return out
 
 
 @task(name="4b. Gold: ETA tại lúc nhận đơn", retries=1, retry_delay_seconds=30)
 def t_eta_safe(_upstream, run_id, interval_deadline_minutes):
-    out = steps.build_eta_safe(steps.get_spark(), run_id=run_id, interval_deadline_minutes=interval_deadline_minutes)
+    out = batch_eta.build_eta_safe(create_spark(APP_NAME), run_id=run_id,
+                                  interval_deadline_minutes=interval_deadline_minutes)
     get_run_logger().info(out)
     return out
 
 
 @task(name="4c. Gold: ETA theo bài báo LaDe (Protocol P)", retries=1, retry_delay_seconds=30)
 def t_eta_paper(_upstream, run_id):
-    out = steps.build_eta_paper(steps.get_spark(), run_id=run_id)
+    out = batch_eta.build_eta_paper(create_spark(APP_NAME), run_id=run_id)
     get_run_logger().info(out)
     return out
 
 
 @task(name="5. Serving: đẩy bảng sang MySQL", retries=1, retry_delay_seconds=30)
 def t_serve(_upstream, run_id):
-    out = steps.serve_to_mysql(steps.get_spark(), run_id=run_id)
+    out = serving.serve_to_mysql(create_spark(APP_NAME), run_id=run_id)
     get_run_logger().info(out)
     return out
 
@@ -73,7 +77,7 @@ def t_serve(_upstream, run_id):
 @flow(name="delivery-lakehouse-pipeline", log_prints=True)
 def delivery_pipeline(train_end: str = "2022-10-01", late_threshold_min: float | None = None,
                       interval_deadline_minutes: float | None = None):
-    with track_run(steps.get_spark(), steps._jdbc(), flow_run.id) as run:
+    with track_run(create_spark(APP_NAME), serving.mysql_jdbc_options(), flow_run.id) as run:
         get_run_logger().info("Pipeline run_id=%s", run.run_id)
         run.stage("bronze")
         bronze = t_bronze()

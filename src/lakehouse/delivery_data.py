@@ -8,10 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-SOURCE_COLUMNS = ['order_id', 'region_id', 'city', 'courier_id', 'lng', 'lat',
-                  'aoi_id', 'aoi_type', 'accept_time', 'accept_gps_time',
-                  'accept_gps_lng', 'accept_gps_lat', 'delivery_time',
-                  'delivery_gps_time', 'delivery_gps_lng', 'delivery_gps_lat', 'ds']
+from lakehouse.config import SOURCE_COLUMNS
+
 MISSING_TOKENS = {'', 'nan', 'null', 'none', 'na', 'n/a'}
 POLICY_VERSION = 'lade-d-quality-v1'
 
