@@ -20,7 +20,8 @@ if TYPE_CHECKING:
 
 
 def fit_lightgbm(train: pd.DataFrame, validation: pd.DataFrame, features: list[str],
-                 objective: str = "regression_l1", seed: int = 42, params: dict | None = None):
+                 objective: str = "regression_l1", seed: int = 42, params: dict | None = None, *,
+                 early_stopping_rounds: int = 100):
     try:
         from lightgbm import LGBMRegressor, early_stopping
     except ImportError as exc:
@@ -34,7 +35,7 @@ def fit_lightgbm(train: pd.DataFrame, validation: pd.DataFrame, features: list[s
     model = LGBMRegressor(**defaults)
     model.fit(train[features], train["target_remaining_minutes"],
               eval_set=[(validation[features], validation["target_remaining_minutes"])],
-              callbacks=[early_stopping(100, verbose=False)])
+              callbacks=[early_stopping(early_stopping_rounds, verbose=False)])
     return model
 
 

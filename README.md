@@ -1,424 +1,633 @@
-# Lakehouse LaDe-D: phân tích giao hàng và dự đoán ETA
+# Lakehouse-LaDe — Phân tích giao hàng và dự đoán ETA
 
-Đây là đồ án xây dựng hệ thống Lakehouse cho dữ liệu giao hàng LaDe-D tại Yantai. Hệ thống đi từ dữ liệu CSV, audit chất lượng, ETL bằng Spark/Delta Lake, xây dựng kho dữ liệu star schema, huấn luyện các bài toán ETA, ghi bảng serving vào MySQL và hiển thị trên dashboard Streamlit.
+**Data Engineering · Last-mile Delivery Analytics · Machine Learning**
 
-Mở hướng dẫn notebook để đi từ CSV qua từng bước lọc đến một dự đoán ETA có đối chiếu tính tay. [Bắt đầu từ notebook](notebooks/README.md)
+Lakehouse-LaDe là đồ án Kỹ thuật dữ liệu xây dựng một hệ thống xử lý dữ liệu giao hàng chặng cuối, từ tệp CSV đến kho dữ liệu, dashboard phân tích và mô hình dự đoán thời gian giao hàng (ETA — Estimated Time of Arrival).
 
-## Cấu trúc dự án
+Hệ thống hướng đến người quản lý và điều phối giao hàng: giúp họ hiểu hiệu suất trong quá khứ, ước tính thời lượng giao hàng và nghiên cứu cách ưu tiên kiểm tra những đơn có nguy cơ trễ. Đây là nguyên mẫu nghiên cứu trên dữ liệu lịch sử LaDe-D, chưa phải dịch vụ giao hàng thời gian thực đã triển khai tại doanh nghiệp.
 
-~~~text
-.
-├── config/                     # schema và cấu hình protocol
-├── data/                       # CSV Yantai
-├── docker/                     # Dockerfile, hadoop-conf và JAR
-├── docs/                       # tài liệu hệ thống và đánh giá ETA
-├── notebooks/                  # code xử lý theo thứ tự trình bày
-├── pipeline/                   # flow Prefect và trạng thái lần chạy
-├── dashboard/                  # dashboard Streamlit
-├── reports/{data,eta,scd2}/    # kết quả kiểm kê và thí nghiệm
-├── scripts/{checks,experiments}/
-├── src/{eta,lakehouse}/         # module Python dùng chung
-└── tests/
-~~~
+| Dữ liệu chính | Đơn hợp lệ | Phạm vi | Sản phẩm |
+| :--- | :--- | :--- | :--- |
+| 206.431 đơn, 17 cột | 206.062 đơn | Yantai, Trung Quốc · 2022 | Lakehouse, dashboard và mô hình ETA |
+
+**Bắt đầu nhanh** · [Hướng dẫn cài đặt](#6-cài-đặt) · [Chạy pipeline](#7-chạy-toàn-bộ-pipeline) · [Demo 5 phút](docs/demo_guide.md) · [Tìm hiểu dữ liệu qua notebook](notebooks/README.md)
+
+## Mục lục
+
+1. [Bài toán](#1-bài-toán)
+2. [Dữ liệu đầu vào](#2-dữ-liệu-đầu-vào)
+3. [Kiến trúc hệ thống](#3-kiến-trúc-hệ-thống)
+4. [Các tầng dữ liệu](#4-các-tầng-dữ-liệu)
+5. [Machine Learning và kết quả thực nghiệm](#5-machine-learning-và-kết-quả-thực-nghiệm)
+6. [Cài đặt](#6-cài-đặt)
+7. [Chạy toàn bộ pipeline](#7-chạy-toàn-bộ-pipeline)
+8. [Chạy notebook đúng thứ tự](#8-chạy-notebook-đúng-thứ-tự)
+9. [Dashboard và kết quả](#9-dashboard-và-kết-quả)
+10. [Kiểm tra và test](#10-kiểm-tra-và-test)
+11. [Lỗi thường gặp](#11-lỗi-thường-gặp)
+12. [Tài liệu tham khảo và giới hạn](#12-tài-liệu-tham-khảo-và-giới-hạn)
 
 ## 1. Bài toán
 
-Mỗi dòng trong file dữ liệu tương ứng với một order_id. Câu hỏi chính là:
+### 1.1. Tại sao cần hệ thống này?
 
-> Tại một thời điểm quan sát được trạng thái giao hàng, đơn còn bao nhiêu phút nữa sẽ hoàn tất?
+Một đơn vị giao hàng có thể lưu hàng nghìn bản ghi nhận và hoàn tất đơn mỗi ngày. Tệp dữ liệu thô cho biết từng sự kiện, nhưng người quản lý cần những thông tin tổng hợp để quyết định nên tập trung vào đâu. Họ cũng cần ước tính thời lượng giao của những đơn chưa hoàn tất, khi kết quả thực tế chưa xuất hiện.
 
-Công thức nhãn ETA:
+| Câu hỏi nghiệp vụ | Hệ thống giải quyết bằng cách nào? | Kết quả hiện tại |
+| :--- | :--- | :--- |
+| Dữ liệu có đầy đủ và đáng tin cậy không? | Nạp, chuẩn hóa, kiểm tra khóa, tách bản ghi không hợp lệ, đối soát từng tầng | Đã triển khai pipeline batch |
+| Giao hàng mất bao lâu? Vùng nào tập trung nhiều đơn vượt ngưỡng? | Kho dữ liệu đa chiều và KPI trên dashboard | Đã triển khai cho dữ liệu lịch sử |
+| Khi vừa nhận đơn, còn bao lâu sẽ giao xong? | Dựng đặc trưng tại thời điểm nhận và huấn luyện mô hình ETA | Có mô hình, sai số còn lớn |
+| Sau một lần giao xong, các đơn còn giữ mất bao lâu nữa? | Tái lập giao thức nghiên cứu LaDe (Protocol P) | Có kết quả ngoại tuyến, còn giới hạn leakage |
+| Nếu chỉ kiểm tra được một phần đơn đang giao, nên ưu tiên đơn nào? | Xếp hạng nguy cơ theo ETA và so sánh với mốc lịch sử AOI | Có mô phỏng hồi cứu Chongqing; chưa vận hành trực tuyến |
 
-~~~text
-target_remaining_minutes = delivery_ts - query_ts
-~~~
+```mermaid
+flowchart LR
+    A["Dữ liệu giao hàng thô"] --> B["Dữ liệu đã kiểm tra và tổ chức"]
+    B --> C["Phân tích quá khứ"]
+    B --> D["Nghiên cứu dự đoán ETA"]
+    C --> E["Nhận diện vùng và khung giờ cần chú ý"]
+    D --> F["Ước tính thời lượng và ưu tiên kiểm tra"]
+```
 
-| Bài toán | Vai trò | Cách diễn giải |
-|---|---|---|
-| Protocol P | ETA chính, tái lập LaDe | Tại lúc shipper vừa giao xong một đơn, dự đoán thời gian còn lại của các đơn đang cầm. Đánh giá ngoại tuyến trên cohort nhãn 1–120 phút, với các giới hạn leakage đã công bố trong [audit Protocol P](docs/eta/leak_inventory.md#audit-protocol-p). |
-| Protocol B | Bài toán chính để đánh giá ETA vận hành | Dự đoán thời gian giao ngay khi nhận. Benchmark rolling-origin chấm trên cùng mã đơn và cùng cửa sổ cho các mô hình tại thời điểm nhận. |
-| Spark LR/GBT | Baseline thời lượng giao hàng từ Fact | Dự đoán `delivery_minutes` tại lúc nhận. Lịch sử dùng sự kiện đã thấy từ Bronze. Chấm mọi đơn có nhãn hợp lệ từ ngày cắt và tách lát ≤24 giờ sau dự đoán. |
+### 1.2. Một tình huống sử dụng
 
-MAE khoảng **20,7 phút** của LightGBM thuộc Protocol P trên Yantai, trung bình qua ba seed. Chỉ xếp hạng các mô hình trong cùng bài toán và cùng tập đánh giá. Protocol B và Spark LR/GBT truy vấn lúc nhận đơn, còn Protocol P truy vấn sau một lần giao xong và dùng tập đánh giá riêng. [Metric Protocol P đã lưu](reports/eta/eta_paper_metrics.csv)
+Giả sử người điều phối nhận thấy khu vực A có 80 đơn vượt ngưỡng trong 1.000 đơn, còn khu vực B có 40 đơn vượt ngưỡng trong 200 đơn. Khu vực B có tỷ lệ cao hơn (20% so với 8%), nhưng khu vực A có số đơn vượt ngưỡng lớn hơn. Dashboard giúp người quản lý nhìn cả hai chỉ số để quyết định nơi cần điều tra. Các số này chỉ để minh họa, không phải kết quả thực nghiệm.
+
+Với một đơn mới, mô hình ETA có thể kết hợp khoảng cách tới điểm giao, thời gian nhận, số đơn shipper đang giữ và lịch sử các lần giao đã quan sát. Kết quả là số phút dự kiến còn lại, không phải tuyến đường tối ưu hay thời gian cam kết với khách hàng.
+
+### 1.3. Giá trị cốt lõi
+
+Đóng góp chính của đồ án là quy trình Data Engineering end-to-end có kiểm soát chất lượng, lưu trữ lịch sử, mô hình dữ liệu phân tích và cơ chế công bố kết quả theo lần chạy. Machine Learning khai thác dữ liệu đó để nghiên cứu ETA và hỗ trợ điều phối; không phải mọi kết quả nghiên cứu đều đã được tích hợp thành tính năng sản phẩm trực tuyến.
 
 ## 2. Dữ liệu đầu vào
 
-File mặc định:
-
-~~~text
-data/delivery_yt.csv
-~~~
-
-Thông tin dataset hiện tại:
+Dataset: [LaDe-D](https://huggingface.co/datasets/Cainiao-AI/LaDe), split giao hàng Yantai. File đã có trong repo: [`data/delivery_yt.csv`](data/delivery_yt.csv).
 
 | Thuộc tính | Giá trị |
-|---|---:|
-| Số dòng | 206.431 |
-| Số cột | 17 |
-| Thành phố | Yantai |
-| Shipper | 205 |
-| Khu vực | 17 |
-| AOI | khoảng 8.163 |
-| SHA-256 | aa5bca7fdaa8c89d4ab50a2ed2b94fb09f608acc49fc1108a1a612e9c0f5a7ad |
+| :--- | :--- |
+| Số dòng / số cột | 206.431 / 17 |
+| Grain (ý nghĩa một dòng) | Một đơn hàng, định danh bằng `order_id` |
+| Shipper / region / AOI | 205 / 17 / 8.163 |
+| Thời gian nhận đơn | 01/05/2022 – 31/10/2022 |
+| Thời gian giao xong muộn nhất | 05/11/2022 |
+| SHA-256 | `aa5bca7fdaa8c89d4ab50a2ed2b94fb09f608acc49fc1108a1a612e9c0f5a7ad` |
 
-Các cột chính gồm order_id, courier_id, region_id, city, aoi_id, aoi_type, lat, lng, accept_time, delivery_time, các cột GPS và ds. Quy tắc thời điểm biết của từng cột nằm trong config/schema.yaml.
+17 cột được chia thành các nhóm: định danh (`order_id`, `courier_id`), khu vực (`city`, `region_id`, `aoi_id`, `aoi_type`), tọa độ đích (`lng`, `lat`), sự kiện nhận/giao (`accept_time`, `delivery_time`), GPS nhận (`accept_gps_time`, `accept_gps_lng`, `accept_gps_lat`), GPS giao (`delivery_gps_time`, `delivery_gps_lng`, `delivery_gps_lat`) và mã ngày `ds`.
 
-delivery_minutes là thời gian từ lúc shipper nhận đơn đến lúc giao xong, không phải thời gian lái xe.
+Ví dụ trích một số cột của đơn thật `1004310` từ [báo cáo audit](reports/data/tables/anomaly_examples.csv):
+
+| order_id | courier_id | region_id | accept_time | delivery_time |
+| :--- | ---: | ---: | :--- | :--- |
+| 1004310 | 4352 | 111 | 06-18 11:44:00 | 06-19 04:47:00 |
+
+Chuỗi thời gian nguồn không có năm; pipeline dùng năm 2022 theo phạm vi dataset. Đơn trên mất 1.023 phút từ khi nhận đến khi hoàn tất. Thời lượng này gồm cả chờ và xử lý các đơn khác, không phải riêng thời gian lái xe. Khoảng cách Haversine là khoảng cách đường chim bay, không phải quãng đường chạy thực tế.
+
+### Khảo sát dữ liệu
+
+![Biểu đồ khảo sát dữ liệu LaDe-D Yantai được lưu trong repository](reports/data/overview.png)
+
+*Hình 1. Biểu đồ từ báo cáo khảo sát dữ liệu thực tế. Xem [báo cáo và các bảng thống kê](reports/data/README.md), [data dictionary](docs/data_dictionary.md) và [chính sách dữ liệu](config/schema.yaml).*
 
 ## 3. Kiến trúc hệ thống
 
-~~~text
-delivery_yt.csv
-    |
-    v
-Bronze Delta: dữ liệu thô
-    |
-    v
-Silver Delta: ép kiểu + timestamp + quality flags
-    |
-    +--> delivery_rejected
-    +--> dim_courier_silver (SCD2)
-    +--> dim_region_gold / dim_aoi_gold / dim_date_gold / dim_hour_gold
-    +--> fact_delivery_task_gold
-    +--> eta_safe_gold       (Protocol B, ETA lúc nhận)
-    +--> eta_paper_gold      (Protocol P, bài toán chính)
-    |
-    v
-MySQL serving --> Streamlit dashboard
-~~~
+```mermaid
+flowchart TB
+    CSV["CSV LaDe-D: 206.431 đơn"] --> B["Bronze Delta: 17 cột gốc"]
+    subgraph Storage["MinIO / Delta Lake — Spark xử lý"]
+        B --> S["Silver: 206.062 đơn hợp lệ"]
+        B --> R["Rejected: 369 đơn"]
+        S --> D["Courier SCD2 + 4 Dimension"]
+        S --> F["Gold Fact Delivery"]
+        D --> F
+        B --> FB["Đặc trưng theo thời điểm nhận"]
+        B --> FP["Tập nghiên cứu Protocol P"]
+        FB --> ML["Protocol B: LightGBM và khoảng ETA tùy chọn"]
+        FP --> MP["Protocol P: tái lập LaDe"]
+        B --> SB["Lịch sử sự kiện cho Spark baseline"]
+        F --> SB
+        SB --> SP["Spark LR / GBT"]
+    end
+    F --> AGG["Spark tổng hợp KPI"]
+    D --> DB[("MySQL Serving")]
+    AGG --> DB
+    ML --> DB
+    MP --> DB
+    SP --> AGG
+    SP --> DB
+    DB --> UI["Streamlit Dashboard"]
+    P["Prefect: điều phối, retry, run ID"] -.-> Storage
+    P -.-> DB
+```
 
-| Service | Vai trò | Địa chỉ |
-|---|---|---|
-| MinIO | Object storage S3 cho CSV và Delta | localhost:19000, console localhost:19001 |
-| Lakehouse (tuỳ chọn) | Hive Metastore và Spark Thrift Server | nội bộ |
-| Jupyter | Chạy notebook và pipeline | http://localhost:8888 |
-| Prefect | Điều phối flow | http://localhost:4200 |
-| MySQL | Serving tables | localhost:3306 |
-| Dashboard | Streamlit tiếng Việt | http://localhost:8501 |
-| Metabase (tuỳ chọn) | Khám phá dữ liệu bổ sung | http://localhost:3000 |
+*Hình 2. Luồng dữ liệu thực tế được rút gọn theo mã nguồn. Protocol B và P đọc Bronze; Spark baseline ghép Fact với lịch sử Bronze. Báo cáo nghiên cứu đã lưu cũng được dashboard sử dụng ở các mục đối chiếu.*
 
-Pipeline đọc và ghi Delta trực tiếp theo đường dẫn `s3a://`, không đăng ký bảng vào Hive Metastore và không gọi Spark Thrift Server. Vì vậy `lakehouse` và `metabase` là tuỳ chọn: tắt chúng không ảnh hưởng đến pipeline và dashboard. Dashboard đọc từ MySQL.
+| Công nghệ | Lý do sử dụng |
+| :--- | :--- |
+| MinIO | Object storage tương thích S3 cho dữ liệu nguồn và bảng Delta |
+| Delta Lake | Lưu bảng trên Parquet kèm transaction log |
+| Apache Spark / PySpark | Đọc, biến đổi, đối soát, tổng hợp dữ liệu và Spark ML |
+| Star Schema / SCD2 | Phân tích đa chiều và giữ lịch sử khu vực chính của shipper |
+| Prefect | Điều phối các bước, ghi log, retry và kiểm soát trạng thái lần chạy |
+| LightGBM / Spark ML | Nghiên cứu, huấn luyện và so sánh mô hình ETA |
+| MySQL | Serving các bảng tổng hợp và metric để ứng dụng truy vấn |
+| Streamlit | Giao diện tiếng Việt cho người xem kết quả |
+| Docker Compose | Đóng gói và khởi động các dịch vụ local |
+| Hadoop/Hive/Metabase | Thành phần bổ sung; Hive Metastore, Spark Thrift Server và Metabase không cần cho pipeline chính |
 
-Sơ đồ và chi tiết các bảng nằm trong tài liệu star schema. [Star schema](docs/star_schema.md)
+Spark đọc/ghi Delta qua `s3a://`. Pipeline không đăng ký các bảng vào Hive Metastore và không gọi Spark Thrift Server. Chế độ cài đặt nhẹ vẫn thực hiện đầy đủ pipeline.
+
+### 3.1. Luồng incremental V3
+
+```mermaid
+flowchart LR
+    CSV["CSV Yantai"] --> E["ACCEPTED / DELIVERED theo event time"]
+    E --> B["Delta Bronze Events"]
+    B --> S["Delta Silver Order State"]
+    S --> P["Prediction Log ở mốc điều phối"]
+    S --> V["Đối soát sau giao"]
+    P --> V
+    V --> UI["Streamlit tra cứu vòng đời"]
+    P --> UI
+```
+
+Prefect tiến mốc replay qua một checkpoint cục bộ. Mỗi checkpoint MinIO gắn với một namespace Delta riêng. Luồng điều phối chỉ phát hành dự đoán cho đơn còn mở đủ điều kiện ở mốc mô phỏng. Đơn nhận và giao xong giữa hai mốc có thể xuất hiện trong tra cứu mà chưa từng có dự đoán được ghi. [Incremental ETL](docs/incremental_etl.md) · [Delivery Operations](docs/delivery_operations.md)
 
 ## 4. Các tầng dữ liệu
 
-Bronze giữ 17 cột nguồn ở dạng chuỗi. Pipeline kiểm tra header, khóa `order_id` và đối soát khóa giữa CSV đã đọc và Delta Bronze sau khi ghi.
+### 4.1. Input → xử lý → output
 
-Silver ép kiểu, tính thời lượng, khoảng cách và cờ chất lượng. Timestamp không phân tích được hoặc thời lượng không dương đi vào `delivery_rejected` kèm lý do. Ngưỡng 24 giờ và 50 km là cờ chất lượng. Baseline Spark dùng Fact có nhãn hợp lệ và chỉ dùng ngưỡng 24 giờ để tách lát sau dự đoán. Sau khi ghi, pipeline đọc lại Silver và Rejected để kiểm tra mỗi khóa Bronze xuất hiện đúng một lần trong hai bảng và kiểm tra điều kiện của từng bảng.
+| Bước | Input | Xử lý | Output |
+| :--- | :--- | :--- | :--- |
+| Bronze | CSV 17 cột | Kiểm tra header, khóa; giữ cột nguồn dạng chuỗi | `delivery_bronze`: 206.431 dòng |
+| Silver | Bronze | Ép kiểu, timestamp, thời lượng, khoảng cách, cờ chất lượng | `delivery_silver`: 206.062 dòng; `delivery_rejected`: 369 dòng |
+| Dimension | Silver | Tách các thực thể, dựng lịch sử SCD2 | 5 bảng dimension |
+| Gold Fact | Silver + dimension | Gắn khóa thay thế và kiểm tra toàn vẹn | `fact_delivery_task_gold`: 206.062 dòng |
+| ETA B / P | Bronze | Tạo tập đặc trưng và nhãn theo từng giao thức | Các bảng dự đoán và metric ETA |
+| Spark baseline | Fact + lịch sử Bronze | Tiền xử lý, LR/GBT, đánh giá | `eta_predictions_gold`, metric |
+| Serving | Fact, dimension, dự đoán, metric | Tổng hợp KPI bằng Spark, ghi JDBC | Các bảng MySQL |
+| Dashboard | MySQL và CSV benchmark đã lưu | Kiểm tra snapshot, trình bày KPI và kết quả | Giao diện Streamlit |
+| Replay V3 | CSV và mốc event time | Tách sự kiện nhận/giao, hợp nhất theo khóa | `bronze_events` theo sự kiện, `silver_order_state` theo đơn |
+| Điều phối V3 | Trạng thái đơn, mô hình đã khóa và checkpoint | Giữ dự đoán đầu tiên và đối soát khi quan sát giao | `prediction_log`, `delivery_evaluation`, snapshot tra cứu |
 
-Gold gồm `fact_delivery_task_gold` với grain một dòng cho một đơn, các dimension region, AOI, date, hour và lịch sử courier SCD2. Pipeline kiểm tra khóa ngoại và đối soát khóa giữa Silver với fact đã ghi. Các đối soát dùng dữ liệu đọc thực tế.
+Các số dòng là kết quả tham chiếu đã ghi nhận cho file Yantai có checksum ở mục 2; pipeline kiểm tra lại theo dữ liệu thực sự đọc được, không hard-code số lượng.
 
-## 5. Protocol P
+### 4.2. Kiểm soát chất lượng
 
-Protocol P dùng query time là lúc shipper vừa hoàn tất một đơn. Các đơn mục tiêu thỏa điều kiện:
+```mermaid
+flowchart LR
+    B["Bronze: 206.431"] --> Q{"Timestamp hợp lệ và thời lượng dương?"}
+    Q -->|Có| S["Silver: 206.062"]
+    Q -->|Không| R["Rejected: 369"]
+    S --> F["Fact: 206.062"]
+```
 
-~~~text
-accept_ts < query_ts < delivery_ts
-~~~
+*Hình 3. Đối soát dữ liệu theo khóa `order_id`.*
 
-Nhãn:
+Đối với đơn `1004310`, Silver tạo `accept_ts = 2022-06-18 11:44:00`, `delivery_ts = 2022-06-19 04:47:00`, `delivery_minutes = 1023.0`, `day_gap = 1` và `distance_km ≈ 3,364`. Đây là các giá trị có trong báo cáo audit; không phải bản ghi Delta vừa trích xuất.
 
-~~~text
-target_remaining_minutes = delivery_ts - query_ts
-~~~
+Các đơn có timestamp không hợp lệ hoặc thời lượng không dương được chuyển sang Rejected kèm lý do. Các bất thường như giao quá 24 giờ hay khoảng cách trên 50 km được gắn cờ, không tự động xóa. Pipeline đọc lại bảng đã ghi và đối soát khóa để phát hiện thiếu hoặc trùng dữ liệu.
 
-Quy trình hiện tại:
+### 4.3. Star Schema và SCD2
 
-- giữ nhãn từ 1 đến 120 phút;
-- cần ít nhất hai đơn đang còn cầm;
-- cửa sổ tối đa 24 đơn;
-- tối đa 12 query mỗi cửa sổ, với bước trượt 12 đơn;
-- query được chọn bằng quy tắc xác định;
-- chia theo ngày theo mốc 60/20/20, bỏ hai ngày tại ranh giới theo cách lấy mẫu hiện tại;
-- chạy baseline median, SPEED và LightGBM với seed 42, 43, 44.
+```mermaid
+flowchart TB
+    C["dim_courier_silver<br/>courier_sk · SCD2"] --> F["fact_delivery_task_gold<br/>Một dòng / order_id"]
+    R["dim_region_gold<br/>region_sk"] --> F
+    A["dim_aoi_gold<br/>aoi_sk"] --> F
+    D["dim_date_gold<br/>date_key"] -->|Ngày nhận và ngày giao| F
+    H["dim_hour_gold<br/>hour_key"] --> F
+```
 
-Kết quả ghi vào `eta_paper_gold` và `eta_paper_metrics_gold`. Đây là kết quả tái lập ngoại tuyến trên cohort 1–120 phút. `spd` dùng cả file, còn `ntodo` và `rank` phụ thuộc nhãn tương lai của các đơn trong cửa sổ. Xem [audit Protocol P](docs/eta/leak_inventory.md#audit-protocol-p) để biết phạm vi diễn giải.
+*Hình 4. Fact và năm dimension dùng để phân tích theo shipper, khu vực, AOI và thời gian.*
 
-Protocol B ghi vào `eta_safe_gold` và `eta_safe_metrics_gold`. Prefect dùng B + AOI + GPS với hàng chờ và lịch sử gần đây. Bước này chọn nhãn fit và hiệu chỉnh theo thời điểm đã giao rồi công bố điểm trên cửa sổ validation cuối. Chi tiết MySQL trên dashboard ghi mã biến thể, ngày chấm, MAE, WAPE và ACC@30/60 của lượt chạy. [Notebook tính tay](notebooks/06_eta_accept.ipynb)
+SCD2 lưu khu vực chính của shipper theo khoảng hiệu lực ngày. Báo cáo [`reports/scd2/evidence.json`](reports/scd2/evidence.json) ghi nhận 226 dòng lịch sử, 3 shipper đổi khu vực chính và 1.977 đơn sẽ bị gán sai phiên bản khu vực nếu chỉ dùng thông tin mới nhất. Đây là lý do sử dụng SCD2; chưa chứng minh SCD2 làm ETA chính xác hơn.
 
-Trên 24.647 đơn validation Yantai ở ba cửa sổ liên tiếp, thêm hàng chờ và lịch sử gần đây giảm MAE trung bình qua ba seed từ **109,82** xuống **104,16 phút**, tức **5,66 phút** so với bộ B + AOI + GPS dựng từ sự kiện.
-Mức giảm so với cấu hình lịch sử 109,52 là **5,36 phút**. ACC@30 là **31,88%**.
-Cả ba cửa sổ thuộc tập phát triển đã dùng để chọn đặc trưng.
-Đánh giá độc lập cần giai đoạn chưa dùng trong quá trình chọn mô hình. [Thiết kế và kết quả](docs/eta/training_data_lineage.md#35-so-sánh-rolling-origin-trên-cùng-mã-đơn)
+Hiện tại đây là SCD2 dựng lại theo batch, không phải cập nhật tăng dần bằng Delta MERGE. Xem [thiết kế Star Schema](docs/star_schema.md).
 
-Trong benchmark seed 42, Spark LR, Spark GBT và LightGBM chấm cùng 24.647 đơn và dùng chung bộ đặc trưng hàng chờ và lịch sử. Spark LR đạt MAE 129,15 phút. GBT dừng sớm giữ một cây và đạt 127,41 phút. GBT hiệu chỉnh với 80 cây, step size 0,10 và độ sâu 6 đạt 126,39 phút. LightGBM đạt 103,71 phút. Baseline Spark trong notebook 04 dùng tám cột số cùng AOI và vùng, với 40 cây, step size 0,10 và độ sâu 5. MAE của baseline này lấy từ `ml_metrics` theo từng lần chạy Prefect. [Đối chiếu cấu hình và tập chấm](docs/eta/training_data_lineage.md#đối-chiếu-lightgbm-và-spark)
+## 5. Machine Learning và kết quả thực nghiệm
 
-Cách biến CSV Yantai thành các bảng và tập huấn luyện của từng nhánh nằm trong tài liệu nguồn dữ liệu. [Nguồn dữ liệu huấn luyện](docs/eta/training_data_lineage.md)
+### 5.1. ETA là gì?
 
-Benchmark Protocol B có chế độ `--intervals` để đo pinball loss, độ phủ, độ rộng khoảng 80% và tỷ lệ giao đúng hạn P90. Notebook 06 lưu và nạp lại ba mô hình LightGBM để dự đoán một đơn chỉ từ thông tin lúc nhận và lịch sử quan sát được. [Cách chạy và giới hạn](docs/eta/analysis_limits.md#7-khoảng-eta-lúc-nhận-đơn)
+ETA trong đồ án là số phút còn lại từ thời điểm dự đoán đến lúc đơn được giao xong:
+
+```text
+Nhãn ETA (phút) = (delivery_ts - query_ts) tính theo phút
+Thời điểm giao dự kiến = query_ts + số phút ETA dự đoán
+```
+
+Ví dụ giả định: một đơn được nhận lúc 08:00 và giao xong lúc 10:00. Nếu shipper hoàn tất một đơn khác lúc 09:15 thì hai giao thức có nhãn khác nhau:
+
+```mermaid
+flowchart LR
+    A["08:00<br/>Nhận đơn"] -->|75 phút đã trôi qua| B["09:15<br/>Giao xong một đơn khác"] -->|45 phút còn lại| C["10:00<br/>Đơn hoàn tất"]
+    A -->|Protocol B: nhãn 120 phút| C
+```
+
+*Hình 5. Protocol B dự đoán tại A; Protocol P dự đoán tại B. Các số phút là nhãn thực tế trong ví dụ, không phải kết quả dự báo.*
+
+| Nhánh | Thời điểm dự đoán | Input của mô hình | Vai trò |
+| :--- | :--- | :--- | :--- |
+| Protocol B | Lúc nhận đơn | 21 feature ở biến thể mặc định `protocol_b_queue_history` | Hướng đánh giá ETA vận hành |
+| Protocol P | Sau một lần giao xong | 8 feature gốc của giao thức LaDe | Tái lập nghiên cứu ngoại tuyến |
+| Spark baseline | Lúc nhận đơn | 8 feature số + AOI và region, được mã hóa | Đối chứng LR/GBT trong pipeline |
+| ETA interval (tùy chọn) | Lúc nhận đơn | Bộ feature hàng chờ và lịch sử của B | Khoảng 80%, P50 và hạn P90 hiệu chỉnh |
+
+Protocol là cách định nghĩa bài toán, mẫu và cách đánh giá. LightGBM, Linear Regression và Gradient Boosted Trees (GBT) mới là thuật toán. Không so sánh trực tiếp MAE giữa hai giao thức có thời điểm dự đoán hoặc tập chấm khác nhau.
+
+### 5.2. Kiểm soát Data Leakage
+
+Giả sử một shipper đã giao xong hai đơn mất 30 và 50 phút, đang giữ một đơn chưa giao, rồi nhận đơn mới lúc 09:00. Lịch sử thời lượng giao tại 09:00 chỉ được tính từ hai đơn đã hoàn tất: trung bình 40 phút. Không được sử dụng thời điểm giao tương lai của đơn đang giữ hoặc đơn mới để tạo feature.
+
+```mermaid
+flowchart LR
+    E["Sự kiện Bronze"] --> F["Feature X: thông tin biết tại query_ts"]
+    E --> Y["Label y: kết quả sau giao"]
+    F --> T["Train: học từ X và y đã khả dụng"]
+    Y --> T
+    T --> M["Mô hình đã huấn luyện"]
+    N["Đơn mới + lịch sử quan sát"] --> I["Feature X mới"] --> M
+    M --> O["ETA dự đoán"]
+```
+
+*Hình 6. Tách đặc trưng và nhãn; kết quả giao thực tế không được truyền vào mô hình khi dự đoán đơn mới.*
+
+Protocol B mặc định dùng allowlist, lịch sử trước thời điểm nhận, chia tập theo thời gian, kiểm tra nhãn đã xuất hiện trước mốc fit và tính median điền thiếu từ tập train. Có kiểm thử bất biến khi che dữ liệu tương lai. Việc lựa chọn cohort đánh giá còn phụ thuộc khả năng quan sát nhãn và cần tiếp tục kiểm tra. Protocol P gốc có leakage ở `spd`, `ntodo`, `rank` và quy trình dựng quỹ đạo/cửa sổ; bản PIT đã đo độ nhạy một số feature nhưng chưa loại hết các nguồn phụ thuộc tương lai.
+
+Nguồn: [Feature builder](src/eta/features.py), [Dataset builder](src/eta/dataset.py), [Leakage inventory](docs/eta/leak_inventory.md), [Leakage measurement](docs/eta/leak_measurement.md).
+
+### 5.3. Kết quả ETA tại lúc nhận đơn (Yantai)
+
+Benchmark trên 24.647 đơn validation, ba cửa sổ phát triển liên tiếp, trung bình ba seed:
+
+| Cấu hình | MAE (phút, thấp hơn tốt hơn) |
+| :--- | ---: |
+| B + AOI + GPS dựng từ sự kiện | 109,82 |
+| B + hàng chờ và lịch sử gần đây | **104,16** |
+
+ACC@30 của cấu hình hàng chờ là **31,88%**, nghĩa là khoảng 32% dự đoán lệch không quá 30 phút. Mức MAE này chưa đủ để cam kết ETA chính xác với khách hàng. Ba cửa sổ đã được dùng để chọn đặc trưng, chưa phải test độc lập cuối cùng của cấu hình này.
+
+Đối chứng trên cùng 24.647 đơn, cùng bộ feature và seed 42:
+
+| Thuật toán | MAE (phút) |
+| :--- | ---: |
+| Spark Linear Regression | 129,15 |
+| Spark GBT (early stopping) | 127,41 |
+| Spark GBT (80 cây, đã hiệu chỉnh) | 126,39 |
+| LightGBM | **103,71** |
+
+Đây là benchmark chung, không phải metric mặc định của Spark baseline trong notebook 04. Xem [nguồn dữ liệu và kết quả so sánh](docs/eta/training_data_lineage.md) và [CSV rolling benchmark](reports/eta/eta_accept_benchmark_rolling.csv).
+
+Protocol P đạt MAE khoảng 20,7 phút trên cohort có nhãn từ 1 đến 120 phút theo thiết kế tái lập LaDe. Kết quả đó không đại diện cho ETA vận hành trên mọi đơn; không dùng nó để tuyên bố mô hình chỉ sai 20 phút trong thực tế.
+
+Ba số MAE trong lượt nghiệm thu dùng các tập chấm và cách tổng hợp riêng.
+
+| Kết quả | MAE (phút) | Phạm vi và nơi đọc |
+| :--- | ---: | :--- |
+| Batch Dashboard | 107,62 | Trung bình ba seed dự báo điểm trên 7.610 đơn của cửa sổ phát triển cuối. Xem **Kết quả Prefect trên CSV lịch sử**. |
+| Phase 1 V3 | 94,85 | LightGBM P50 trên 12.504 nhãn hợp lệ trong 12.519 dự đoán của cửa sổ phát triển V3. Khoảng 80% phủ 83,08%. Xem `summary.json` của lượt Phase 1. |
+| Operations replay | 140,09 | MAE P50 của 372 đơn có dự đoán đã được đối soát tại mốc cuối. Xem **Điều phối mô phỏng**. |
+
+Thẻ gộp ba cửa sổ trong Dashboard vẫn trình bày benchmark rolling lịch sử. [Báo cáo nghiệm thu V3](docs/v3_acceptance.md)
+
+### 5.4. Mô phỏng hỗ trợ điều phối (Chongqing)
+
+Khi ngân sách theo dõi chỉ cho phép chọn khoảng 20% số đơn đủ điều kiện, mô hình có thể được đánh giá theo khả năng tìm đúng đơn vượt ngưỡng. Mô phỏng dùng ngưỡng minh họa 360 phút kể từ lúc nhận, 111 điểm quyết định trong 37 ngày, 124.329 đơn đủ điều kiện. Mỗi phương pháp chọn cùng 24.910 lượt theo dõi.
+
+| Phương pháp | Đơn vượt ngưỡng được chọn | Precision | Recall |
+| :--- | ---: | ---: | ---: |
+| Baseline lịch sử AOI | 8.977 | 36,04% | 40,54% |
+| ETA P50 | 9.625 | 38,64% | 43,47% |
+| ETA P90 hiệu chỉnh cố định | **9.938** | **39,90%** | **44,88%** |
+
+P90 chọn thêm 961 đơn vượt ngưỡng so với AOI, cùng ngân sách theo dõi; precision tăng 3,86 điểm phần trăm (KTC 95%: +3,34 đến +4,39). Precision là tỷ lệ đơn vượt ngưỡng trong danh sách được chọn; recall là tỷ lệ đơn vượt ngưỡng được phát hiện trong tập đủ điều kiện.
+
+Đây là mô phỏng hồi cứu với mô hình được huấn luyện lại trên lịch sử Chongqing, không phải mô hình Yantai áp dụng nguyên trạng, không phải SLA thực tế và chưa chứng minh can thiệp giúp giảm tỷ lệ giao trễ. Replay là thực nghiệm riêng, không được chạy tự động bởi flow Yantai mặc định. Xem [báo cáo và cách tái lập](docs/eta/analysis_limits.md#9-mô-phỏng-điều-phối-theo-ca-trên-chongqing), [CSV kết quả](reports/eta/eta_dispatch_replay_chongqing.csv).
 
 ## 6. Cài đặt
 
-Yêu cầu:
+### 6.1. Chuẩn bị máy tính
 
-- Docker Desktop và Docker Compose v2;
-- Git;
-- PowerShell trên Windows;
-- 6-8 GB RAM cấp cho Docker (chế độ đầy đủ), hoặc khoảng 4 GB với chế độ tiết kiệm RAM ở mục 6.2;
-- khoảng 10 GB dung lượng trống;
-- Internet ở lần build đầu.
+Cần Git, Docker Desktop (Windows/macOS) hoặc Docker Engine có Compose v2 (Linux), Internet cho lần build/tải package đầu tiên và khoảng 10 GB dung lượng trống theo hướng dẫn của repo. Trên Windows, mở PowerShell tại thư mục muốn tải dự án. Khởi động Docker Desktop trước khi chạy lệnh.
 
-Kiểm tra:
+- **Chế độ nhẹ (khuyến nghị):** khoảng 4 GB RAM cấp cho Docker theo cấu hình dự án. Có thể cần tăng RAM nếu JVM hết bộ nhớ.
+- **Chế độ đầy đủ:** khoảng 6–8 GB RAM cấp cho Docker, có thêm Hive Metastore/Spark Thrift Server tùy chọn.
 
-~~~powershell
+Kiểm tra công cụ:
+
+```powershell
+git --version
 docker --version
 docker compose version
-git --version
-~~~
+docker info
+```
 
-Clone project:
+Nếu đã dùng Docker, không cần cài Java, Spark, Hadoop, MySQL hay Python riêng trên máy để chạy pipeline chính. Các thư viện cần thiết được cung cấp qua container; chế độ đầy đủ có yêu cầu thêm gói nén ở mục 6.4.
 
-~~~powershell
+### 6.2. Tải repo và tạo cấu hình
+
+```powershell
 git clone https://github.com/kOanhNe/Lakehouse-LaDe.git
 cd Lakehouse-LaDe
-~~~
+```
 
-Nếu project đã có trên máy:
+Nếu đã clone, thay vì clone lại, cập nhật nhánh chính khi không có thay đổi local xung đột:
 
-~~~powershell
+```powershell
 git switch main
 git pull --ff-only origin main
-~~~
+```
 
-Kiểm tra dữ liệu:
+Kiểm tra file CSV và checksum trên Windows:
 
-~~~powershell
+```powershell
 Test-Path .\data\delivery_yt.csv
 Get-FileHash .\data\delivery_yt.csv -Algorithm SHA256
-~~~
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
 
-Tạo cấu hình local:
+Trên macOS/Linux:
 
-~~~powershell
-Copy-Item .env.example .env
-~~~
-
-Có thể giữ giá trị mặc định trong .env để chạy local. Không commit .env lên GitHub.
-
-Trên macOS hoặc Linux, các lệnh tương đương với ba bước kiểm tra và tạo cấu hình ở trên:
-
-~~~bash
+```bash
 ls -l data/delivery_yt.csv
 shasum -a 256 data/delivery_yt.csv
-cp .env.example .env
-~~~
+test -f .env || cp .env.example .env
+```
 
-Chỉ khi build service `lakehouse` (chế độ đầy đủ, mục 6.1) thì docker/lakehouse.Dockerfile mới cần ba gói nén đặt ngay trong thư mục gốc của repo. Chế độ tiết kiệm RAM (mục 6.2) không build `lakehouse` nên không cần ba file này. Tải đúng phiên bản từ Apache Archive và giữ nguyên tên file.
+Checksum cần khớp mục 2 để tái lập số liệu Yantai. Nếu đã có `.env` với cấu hình riêng, giữ lại thay vì ghi đè. Các giá trị mặc định trong `.env.example` chỉ dành cho môi trường local. Không commit `.env` hoặc đưa mật khẩu mặc định lên môi trường công khai.
 
-- [Hadoop 3.3.6](https://archive.apache.org/dist/hadoop/common/hadoop-3.3.6/hadoop-3.3.6.tar.gz) (`hadoop-3.3.6.tar.gz`)
-- [Hive 2.3.10](https://archive.apache.org/dist/hive/hive-2.3.10/apache-hive-2.3.10-bin.tar.gz) (`apache-hive-2.3.10-bin.tar.gz`)
-- [Spark 3.5.3 cho Hadoop 3](https://archive.apache.org/dist/spark/spark-3.5.3/spark-3.5.3-bin-hadoop3.tgz) (`spark-3.5.3-bin-hadoop3.tgz`)
+### 6.3. Khởi động chế độ nhẹ (khuyến nghị)
 
-### 6.1 Chế độ đầy đủ (Docker từ 6-8 GB RAM)
+Các tùy chọn tiết kiệm RAM (`local[2]`, driver 1500m, Arrow, 8 shuffle partitions và cấu hình MySQL) đã có trong `docker-compose.yml` của phiên bản được mô tả. Không cần tự sửa file đó.
 
-~~~powershell
-docker compose up -d --build jupyter dashboard
-docker compose ps
-~~~
+Tại thư mục gốc repo:
 
-Chờ lakehouse, jupyter, minio, mysql và prefect ở trạng thái Up/healthy.
-Nếu cần Metabase, chạy thêm `docker compose up -d metabase`.
-
-### 6.2 Chế độ tiết kiệm RAM (Docker khoảng 4 GB)
-
-Chế độ này không bật `lakehouse` (Hive Metastore và Spark Thrift) và `metabase`, là hai service tuỳ chọn và tốn nhiều RAM. Pipeline vẫn chạy đủ các bước, cùng dữ liệu và cùng các bảng.
-
-**Bước 1. Chỉnh `docker-compose.yml`** (bỏ qua nếu file đã có sẵn các dòng này).
-
-Service `mysql`, thêm dòng `command` dưới `image`:
-
-~~~yaml
-  mysql:
-    image: mysql:8.4
-    command: --performance-schema=OFF --innodb-buffer-pool-size=64M --max-connections=50
-~~~
-
-Service `jupyter`, trong `PYSPARK_SUBMIT_ARGS` thêm ba dòng (giữ nguyên các dòng còn lại):
-
-~~~yaml
-      PYSPARK_SUBMIT_ARGS: >-
-        --master local[2]
-        --driver-memory 1500m
-        --conf spark.sql.execution.arrow.pyspark.enabled=true
-        --conf spark.sql.shuffle.partitions=8
-        --conf spark.jars.ivy=/tmp/lakehouse-ivy
-        --packages ...
-        pyspark-shell
-~~~
-
-`--driver-memory 1500m` cấp bộ nhớ cho Spark driver. Tuỳ chọn Arrow giúp đổi bảng Spark sang pandas (bước 4b, 4c) tốn ít bộ nhớ hơn; nếu thiếu `pyarrow` Spark tự quay về cách cũ. `shuffle.partitions=8` giảm số phân vùng mặc định (200) cho phù hợp dữ liệu nhỏ.
-
-**Bước 2. Tắt các service đang chạy mà không cần** (bỏ qua nếu chưa bật):
-
-~~~bash
+```powershell
+# Nếu đã chạy các dịch vụ tùy chọn, dừng để giải phóng RAM
+# Bỏ qua lệnh này trên máy mới chưa tạo container
 docker compose stop lakehouse metabase dashboard
-~~~
 
-**Bước 3. Khởi động đúng các service cần cho pipeline:**
-
-~~~bash
+# Khởi động MinIO và tạo bucket lakehouse
 docker compose up -d minio minio-init
+
+# Không kéo thêm Hive/Thrift vào chế độ nhẹ
 docker compose up -d --build --no-deps mysql prefect jupyter
-docker compose ps
-~~~
 
-- Lệnh đầu bật MinIO và tạo bucket `lakehouse` (chạy lại nhiều lần vẫn an toàn). Cần chạy ít nhất một lần trên máy mới hoặc sau `docker compose down -v`, vì bước này vốn chỉ chạy khi `lakehouse` được bật.
-- `--no-deps` nghĩa là không tự bật các service mà service đó phụ thuộc (`depends_on`). Nếu thiếu cờ này, `jupyter` sẽ kéo `lakehouse` lên và làm Docker hết RAM.
-- Chờ `mysql`, `minio` và `prefect` ở trạng thái healthy rồi mới chạy flow (mục 7).
+# Kiểm tra trạng thái, bao gồm container init đã thoát
+docker compose ps -a
+```
 
-Trong chế độ này không dùng `docker compose up -d` không kèm tên service, vì nó bật cả `lakehouse` và `metabase`.
+Đợi MinIO, MySQL và Prefect ở trạng thái healthy, Jupyter ở trạng thái Up; `minio-init` phải kết thúc thành công (Exited 0). Nếu cần, xem `docker compose logs minio-init`. Không sử dụng `docker compose up -d` không kèm service trong chế độ này. Dashboard sẽ được bật sau khi pipeline xong để tiết kiệm RAM.
+
+### 6.4. Khởi động chế độ đầy đủ (tùy chọn)
+
+Chỉ dùng nếu muốn khảo sát Hive/Thrift và có đủ tài nguyên. Đặt ba gói nén đúng tên ở thư mục gốc repo trước khi build `lakehouse`:
+
+- [Hadoop 3.3.6](https://archive.apache.org/dist/hadoop/common/hadoop-3.3.6/hadoop-3.3.6.tar.gz) — `hadoop-3.3.6.tar.gz`
+- [Hive 2.3.10](https://archive.apache.org/dist/hive/hive-2.3.10/apache-hive-2.3.10-bin.tar.gz) — `apache-hive-2.3.10-bin.tar.gz`
+- [Spark 3.5.3](https://archive.apache.org/dist/spark/spark-3.5.3/spark-3.5.3-bin-hadoop3.tgz) — `spark-3.5.3-bin-hadoop3.tgz`
+
+```powershell
+docker compose up -d --build jupyter dashboard
+docker compose ps -a
+```
+
+Kiểm tra các service đã sẵn sàng như ở mục 6.3 và `lakehouse` healthy. Metabase có thể bật thêm bằng `docker compose up -d metabase`; không bắt buộc.
+
+### 6.5. Các địa chỉ truy cập
+
+| Dịch vụ | Địa chỉ | Dùng để làm gì? |
+| :--- | :--- | :--- |
+| Streamlit | http://localhost:8501 | Xem dashboard sau khi pipeline hoàn tất và dashboard đã bật |
+| Prefect | http://localhost:4200 | Xem trạng thái, thời gian và log của task |
+| JupyterLab | http://localhost:8888 | Mở notebook, xem dữ liệu từng tầng |
+| MinIO Console | http://localhost:19001 | Xem bucket và bảng Delta |
+| MinIO S3 endpoint | http://localhost:19000 | Kết nối bằng client S3 |
+| MySQL | `localhost:3306` | Kết nối database `delivery_source` |
+| Metabase (tùy chọn) | http://localhost:3000 | Khám phá dữ liệu MySQL bổ sung |
+
+Thông tin đăng nhập local mặc định: MinIO `minioadmin` / `minioadmin`; MySQL `delivery` / `delivery`. Nếu đã chỉnh `.env`, dùng giá trị tương ứng. Lấy URL Jupyter có token:
+
+```powershell
+docker compose exec jupyter jupyter server list
+```
 
 ## 7. Chạy toàn bộ pipeline
 
-Cách khuyến nghị:
+Sau khi các dịch vụ sẵn sàng, chọn **một** trong hai lệnh dưới đây.
 
-~~~powershell
+### Chạy tiêu chuẩn
+
+```powershell
 docker compose exec jupyter python -u -m pipeline.flow
-~~~
+```
 
-Để công bố thêm khoảng ETA và cờ trễ trên cửa sổ phát triển cuối, bật tùy chọn sau. Hạn minh họa tính bằng phút từ lúc nhận đơn.
+### Chạy thêm khoảng ETA (tùy chọn)
 
-~~~powershell
+```powershell
 docker compose exec jupyter python -u -m pipeline.flow --eta-intervals 360
-~~~
+```
 
-Flow ghi metric vào MySQL `eta_interval_metrics` và lưu ba mô hình cùng bộ hiệu chỉnh ở `reports/eta/models/<run_id>.json`. Notebook 06 hướng dẫn nạp tệp này và truyền một đơn vào `predict_order`. [Nguồn và hợp đồng dữ liệu](docs/eta/training_data_lineage.md#4-dữ-liệu-được-lưu-và-đưa-lên-dashboard)
+Lệnh thứ hai chạy cả pipeline và công bố thêm metric khoảng ETA; 360 là hạn minh họa tính bằng phút từ lúc nhận. Tệp mô hình được lưu ở `reports/eta/models/<run_id>.json`. Không cần chạy lệnh tiêu chuẩn trước.
 
-Flow chạy theo thứ tự:
+```mermaid
+flowchart TD
+    A["1. Bronze"] --> B["2. Silver"] --> C["3. Courier SCD2"]
+    C --> D["4. Star dimensions"] --> E["5. Protocol B"]
+    E --> F["6. Protocol P"] --> G["7. Fact và Spark baseline"]
+    G --> H["8. Serving MySQL"] --> I["COMPLETED"]
+```
 
-~~~text
-Bronze -> Silver -> courier SCD2 -> star dimensions
-      -> ETA-safe 4b -> Protocol P 4c
-      -> fact/baseline 4 -> serving MySQL
-~~~
+*Hình 7. Thứ tự tám task trong Prefect. Flow nạp hàm từ các cell có tag `pipeline-step` của notebook.*
 
-Theo dõi terminal hoặc mở Prefect tại http://localhost:4200. Flow ưu tiên CSV trên MinIO nếu có, rồi dùng file local được mount nếu object không tồn tại. Log Bronze ghi URI thực tế.
+Bronze ưu tiên CSV tại `s3a://lakehouse/delivery_yt.csv`; nếu không tồn tại, dùng file `data/delivery_yt.csv` đã mount vào Jupyter. Không cần upload CSV thủ công lên MinIO để chạy lần đầu. Log Bronze ghi đường dẫn nguồn thực tế.
 
-MySQL lưu từng lần thử trong `lakehouse_pipeline_runs` cùng mã run, Prefect flow ID, bước hiện tại và thời gian UTC. Khóa MySQL giới hạn một flow ghi dữ liệu tại một thời điểm. Trạng thái `COMPLETED` được ghi sau khi các lượt ghi và đối soát hoàn tất. `FAILED` ghi nhận lỗi trong flow. Lần chạy `RUNNING` mất phiên giữ khóa được nhận diện là `INTERRUPTED`, rồi được cập nhật vào nhật ký khi lần kế tiếp bắt đầu.
+Theo dõi terminal và [Prefect UI](http://localhost:4200). Sau khi flow hoàn tất, bật dashboard (đặc biệt ở chế độ nhẹ):
 
-Với chế độ 6.2, chạy flow khi `dashboard` đang tắt (để dành RAM). Khi Prefect báo xong, bật dashboard:
-
-~~~bash
+```powershell
 docker compose up -d --build --no-deps dashboard
-~~~
+```
 
-Khi lỗi, xem bước cuối trong Prefect và chạy lại flow từ đầu. Chạy lại dùng overwrite theo batch. Delta và MySQL có thể chứa dữ liệu ghi dở giữa hai lần chạy, vì mỗi bảng được cập nhật riêng.
+Mở [http://localhost:8501](http://localhost:8501) và bấm làm mới nếu trang đã mở. Kết quả của flow dùng snapshot MySQL cùng `pipeline_run_id`. Trạng thái lỗi hoặc gián đoạn không được hiển thị như một lần chạy thành công.
+
+**Tùy chọn nâng cao:** chạy theo lịch bằng `docker compose exec jupyter python -u -m pipeline.flow --serve --cron "0 2 * * *"`. Tiến trình serve phải được duy trì để tiếp nhận lần chạy theo lịch; không phải dịch vụ scheduler tự tồn tại sau khi tiến trình dừng. Có thể dùng `--train-end YYYY-MM-DD` (mốc Spark baseline) và `--late-threshold MINUTES` (ngưỡng vượt thời lượng của KPI); mặc định ngưỡng KPI là P90 của tập train Spark. Đây là tham số khác với hạn minh họa `--eta-intervals`.
+
+### Mô hình V3 và Operations Replay
+
+Dùng thư mục mới để giữ nguyên kết quả của các lần chạy trước.
+
+```powershell
+docker compose exec -T jupyter python -m scripts.experiments.run_eta_v3 --output reports/v3/models
+docker compose exec -T jupyter python -m pipeline.delivery_operations_flow --source data/delivery_yt.csv --warehouse reports/v3/replay --models reports/v3/models --until 2022-09-13T10:00:00 --batch-hours 2400 --minio-prefix s3a://lakehouse/v3-operations --verify
+```
+
+Sau khi công bố, vào **Điều phối mô phỏng** và tra mã `2707255`. Kịch bản hai mốc và thao tác xem đối soát nằm trong [hướng dẫn demo](docs/demo_guide.md).
 
 ## 8. Chạy notebook đúng thứ tự
 
-Hướng dẫn notebook có một bảng đường dẫn đầu vào, điều kiện lọc và kết quả của từng bước theo luồng Prefect. [Thứ tự chạy notebook](notebooks/README.md)
+Không cần chạy từng notebook nếu đã chạy flow. Notebook phục vụ học, giải thích và kiểm tra từng phần.
 
-Notebook 06 kiểm tra một đơn thật từ `data/delivery_yt.csv`. Các cell tính nhãn và đặc trưng, lần theo cây LightGBM rồi đối chiếu phép cộng với dự đoán của máy. Phần cuối nạp mô hình khoảng ETA và kiểm tra cận 80%, hạn P90 và cờ trễ bằng tay. [Đối chiếu tính tay](notebooks/06_eta_accept.ipynb)
+| Notebook | Mục đích | Đầu vào |
+| :--- | :--- | :--- |
+| [00 · Data audit](notebooks/00_data_audit.ipynb) | Xem CSV, phân phối, lỗi | CSV |
+| [01 · Bronze](notebooks/01_ingest_bronze.ipynb) | Xem dữ liệu thô trong Delta | CSV |
+| [02 · Silver](notebooks/02_transform_silver.ipynb) | Xem biến đổi và bản ghi loại | Bronze |
+| [03 · Dimension](notebooks/03_dim_courier_silver.ipynb) | Hiểu lịch sử và các bảng chiều | Silver |
+| [04 · Fact + Spark baseline](notebooks/04_fact.ipynb) | JOIN fact, tạo feature, LR/GBT | Silver, dimension, Bronze |
+| [05 · Serving](notebooks/05_serving.ipynb) | Tính KPI, ghi MySQL | Fact, prediction, dimension |
+| [06 · ETA lúc nhận](notebooks/06_eta_accept.ipynb) | Xem feature, tính tay và đối chiếu dự đoán một đơn | CSV khi học; Bronze khi chạy flow |
+| [07 · Protocol P](notebooks/07_eta_paper.ipynb) | Tái lập ETA còn lại theo LaDe | Bronze |
+
+Nếu muốn chạy thủ công, làm theo [hướng dẫn notebook](notebooks/README.md); không chạy notebook ghi dữ liệu đồng thời với Prefect. Chạy lại flow để công bố một snapshot đầy đủ sau khi thử nghiệm thủ công. Notebook 06 có ví dụ thực tế đối chiếu dự đoán LightGBM và nạp lại mô hình khoảng ETA cho đơn riêng lẻ.
 
 ## 9. Dashboard và kết quả
 
-Sau khi flow Prefect hoàn tất, mở http://localhost:8501 và bấm làm mới nếu trang đang mở.
+### 9.1. Đọc dashboard theo câu hỏi nghiệp vụ
 
-Dashboard đi theo ba câu hỏi.
+| Mục | Người dùng có thể tìm hiểu | Nguồn dữ liệu |
+| :--- | :--- | :--- |
+| Tổng quan giao hàng | Số đơn, trung vị thời lượng, P90, xu hướng tuần | `agg_overview`, `agg_region_daily` |
+| Vùng cần chú ý | Sản lượng, tỷ lệ và số đơn vượt ngưỡng ước tính; chi tiết theo giờ, shipper | `agg_region_summary`, `agg_hourly`, `agg_courier_performance` |
+| ETA lúc nhận | MAE, ACC@30/60, kết quả từng cửa sổ, khoảng ETA nếu có | `eta_safe_metrics`, `eta_interval_metrics`, CSV benchmark đã lưu |
+| Đối chiếu nghiên cứu | Protocol P, Spark LR/GBT, sai số theo vùng và mẫu dự đoán | `eta_paper_metrics`, `ml_metrics`, `agg_region_error`, `eta_prediction_sample` |
+| Điều phối mô phỏng | Danh sách ưu tiên, ETA đã ghi, đối soát sau giao và tra cứu mã đơn | Checkpoint cùng mốc, `dispatch_snapshot.json` và `order_lifecycle.csv` |
 
-1. **Giao hàng mất bao lâu?** Đọc tổng số đơn đã giao, trung vị, mốc thời lượng của 90% đơn và xu hướng theo tuần nhận.
-2. **Nơi nào tập trung nhiều đơn vượt ngưỡng?** Ưu tiên khu vực theo số đơn vượt ngưỡng ước tính từ sản lượng và tỷ lệ trong MySQL. Chọn vùng để xem diễn biến theo tuần và mở chi tiết theo giờ, shipper khi cần.
-3. **ETA hữu ích đến đâu khi nhận đơn?** Xem số gộp, khoảng tin cậy và từng cửa sổ phát triển của Protocol B từ báo cáo seed 42. Dashboard hiển thị mốc vùng–giờ và thời lượng của hạn P90 tính từ lúc nhận đơn. Mục **Kết quả Prefect trên CSV lịch sử** cho biết tập chấm và sai số của lượt chạy. Khi `eta_interval_metrics` khớp mã lượt chạy, mục này có thêm độ phủ theo cỡ lô và chất lượng cờ trễ.
+Ví dụ sau minh họa bố cục thông tin, **không phải ảnh chụp dashboard thực tế**:
 
-Ngưỡng theo dõi vận hành lấy từ `pipeline_run_info.late_threshold_min`. Hạn minh họa của cờ dự báo lấy từ tùy chọn `--eta-intervals`. Protocol P, Spark LR/GBT và tải CSV nằm ở mục **Đối chiếu nghiên cứu và dữ liệu**.
+```mermaid
+flowchart TB
+    H["Tổng quan hiệu suất giao hàng"] --> K["KPI: đơn hàng · trung vị · P90 · tỷ lệ vượt ngưỡng"]
+    K --> A["Xu hướng theo tuần"]
+    K --> B["Khu vực cần điều tra"]
+    B --> C["Chi tiết khung giờ và shipper"]
+    K --> D["ETA: MAE · ACC · khoảng dự đoán"]
+    D --> E["Đối chiếu mô hình và giới hạn"]
+```
 
-Biểu đồ chỉ hiển thị khi lần mới nhất là `COMPLETED` và các bảng bắt buộc có cùng `pipeline_run_id`. Dữ liệu khoảng ETA cũng cần cùng mã. Lần đang chạy, thất bại, gián đoạn hoặc thiếu bảng bắt buộc hiển thị trạng thái. Truy vấn MySQL trực tiếp và Metabase đọc bảng tại thời điểm truy vấn.
+*Hình 8. Sơ đồ các nhóm thông tin của dashboard. Mở ứng dụng local để xem giao diện thực tế.*
 
-Các Delta table chính:
+### 9.2. Kiểm tra MySQL và MinIO
 
-~~~text
-delivery_bronze
-delivery_silver
-delivery_rejected
-dim_courier_silver
-dim_region_gold
-dim_aoi_gold
-dim_date_gold
-dim_hour_gold
-fact_delivery_task_gold
-eta_safe_gold
-eta_safe_metrics_gold
-eta_paper_gold
-eta_paper_metrics_gold
-~~~
+Với mật khẩu local mặc định (đổi tham số nếu đã đổi `.env`):
 
-Kiểm tra MySQL:
-
-~~~powershell
+```powershell
 docker compose exec mysql mysql -udelivery -pdelivery delivery_source -e "SHOW TABLES;"
-~~~
+docker compose exec mysql mysql -udelivery -pdelivery delivery_source -e "SELECT * FROM agg_overview;"
+docker compose exec mysql mysql -udelivery -pdelivery delivery_source -e "SELECT run_id,status,stage FROM lakehouse_pipeline_runs ORDER BY seq DESC LIMIT 5;"
+```
+
+Đối với file Yantai chuẩn, `agg_overview.total_orders` phải khớp 206.062 nếu flow thành công. Mở MinIO Console, chọn bucket `lakehouse`, thư mục `warehouse/` để xem các bảng Delta có `_delta_log` và file Parquet.
+
+Dashboard kiểm tra trạng thái lần chạy trước và sau khi đọc bảng. Chỉ lần mới nhất `COMPLETED` với tất cả bảng bắt buộc cùng mã run mới được hiển thị; bảng khoảng ETA tùy chọn cũng phải khớp mã. Delta và MySQL hiện ghi đè từng bảng, nên truy vấn trực tiếp trong lúc flow chạy vẫn có thể thấy dữ liệu ghi dở.
 
 ## 10. Kiểm tra và test
 
-Để chạy ngoài Docker, cài repo dưới dạng editable trong môi trường ảo. Lệnh lấy danh sách thư viện từ `requirements.txt`.
+Chạy kiểm tra trong Jupyter container sau khi các dịch vụ sẵn sàng; không chạy integration đồng thời với flow vận hành.
 
-~~~powershell
+```powershell
+docker compose exec -T jupyter python -m scripts.checks.validate_schema
+docker compose exec -T jupyter python -m pytest -m "not integration" -q -p no:cacheprovider
+docker compose exec -T jupyter python -m pytest -m integration -q -p no:cacheprovider
+```
+
+Integration test dùng namespace và bảng thử riêng, cần Spark/Delta, MinIO, MySQL và Prefect API. Các bài test kiểm tra đối soát khóa, SCD2, dữ liệu tương lai, trạng thái snapshot, lỗi khi ghi serving và phục hồi lần chạy.
+
+Để chạy các bài kiểm tra không cần hạ tầng, bên ngoài Docker trên Windows (Python 3.12):
+
+```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 .venv\Scripts\python.exe -m scripts.checks.validate_schema
 .venv\Scripts\python.exe -m pytest -m "not integration" -q
-~~~
+```
 
-Sau khi khởi động các dịch vụ theo mục 6, chạy unit test Spark rồi chạy integration trong Jupyter.
+Một số unit test Spark cần PySpark và JVM nên có thể bị skip nếu môi trường local thiếu chúng. Dùng container để kiểm tra đầy đủ các test Spark.
 
-~~~powershell
-docker compose exec -T jupyter python -m pytest -m "not integration" -q -p no:cacheprovider
-docker compose exec -T jupyter python -m pytest -m integration -q -p no:cacheprovider
-~~~
+Tái lập Protocol P và phân tích độ nhạy nhãn ngoài Docker:
 
-Unit test Spark cần PySpark và JVM, có sẵn trong container Jupyter. Integration dùng Spark/Delta, MinIO, MySQL và API Prefect thật với CSV mẫu và các bảng có tiền tố riêng. Bộ test ghi dữ liệu, chạy lại sau một lỗi ghi MySQL được mô phỏng và kiểm tra cách phát hiện khóa bị mất. Xem [trạng thái triển khai](docs/implementation_status.md) để biết kết quả và giới hạn.
-
-Chạy Protocol P ngoài Docker:
-
-~~~powershell
+```powershell
 .venv\Scripts\python.exe -m scripts.experiments.run_paper_protocol --source data/delivery_yt.csv
-~~~
-
-Phân tích độ nhạy nhãn:
-
-~~~powershell
 .venv\Scripts\python.exe -m scripts.experiments.run_label_sensitivity
-~~~
+```
+
+Kết quả kiểm thử đã ghi nhận theo từng đợt, điều kiện môi trường và các giới hạn nằm tại [docs/implementation_status.md](docs/implementation_status.md). Không coi kết quả lịch sử là bằng chứng test vừa chạy trên một checkout mới.
 
 ## 11. Lỗi thường gặp
 
-Jupyter yêu cầu token: lấy token mới bằng docker compose exec jupyter jupyter server list.
+| Hiện tượng | Cách kiểm tra / xử lý |
+| :--- | :--- |
+| Docker không kết nối được | Mở Docker Desktop, kiểm tra `docker info` |
+| Jupyter yêu cầu token | `docker compose exec jupyter jupyter server list` |
+| Bucket `lakehouse` chưa tồn tại / `NoSuchBucket` | `docker compose up -d minio minio-init`, xem log init |
+| `PATH_NOT_FOUND` khi đọc Delta | Kiểm tra bước upstream; chạy lại flow đầy đủ |
+| `JAVA_GATEWAY_EXITED`, `Py4JNetworkError` | Xem log, kiểm tra RAM; dừng service tùy chọn và dashboard, tăng RAM nếu cần; khởi động lại Jupyter rồi chạy flow |
+| `pandas dtypes must be int, float or bool: aoi` | Kiểm tra image cũ; build lại Jupyter bằng `docker compose up -d --build --no-deps jupyter` (chế độ nhẹ, dịch vụ phụ thuộc đã sẵn sàng) |
+| `WindowExec No Partition Defined` | Cảnh báo hiệu năng Spark; kiểm tra tiến độ task và log |
+| Dashboard trống / dữ liệu không đồng nhất | Kiểm tra Prefect và `lakehouse_pipeline_runs`; chạy lại flow, mở dashboard khi `COMPLETED` |
+| Snapshot điều phối đang dở hoặc đã cũ | Chạy lại mốc replay và công bố qua `pipeline.delivery_operations_flow` với cùng checkpoint và mô hình |
+| Không mở được cổng local | Kiểm tra `docker compose ps`, xem log và xung đột cổng |
 
-JAVA_GATEWAY_EXITED: Docker thiếu RAM hoặc Spark chưa khởi động xong. Chờ service healthy rồi chạy docker compose restart jupyter.
+Lệnh xem log:
 
-Py4JNetworkError, `Connection refused` hoặc `SparkSession$ does not exist in the JVM`: tiến trình Spark đã chết, thường do hết RAM ở bước 4b hoặc 4c (đổi Bronze sang pandas). Dùng chế độ tiết kiệm RAM (mục 6.2), tắt `lakehouse`, `metabase` và `dashboard` trong lúc chạy flow, rồi chạy lại flow từ đầu. Nếu vẫn lỗi, tăng RAM cho Docker.
+```powershell
+docker compose ps -a
+docker compose logs --tail=100 jupyter prefect mysql minio dashboard
+```
 
-`NoSuchBucket` hoặc không tìm thấy bucket `lakehouse`: chạy `docker compose up -d minio minio-init` để tạo bucket.
+Nếu pipeline thất bại, đọc log theo mã lần chạy, xử lý nguyên nhân rồi chạy lại toàn bộ flow. Pipeline dùng batch overwrite, không tiếp tục từ checkpoint giữa các bảng.
 
-PATH_NOT_FOUND khi đọc Delta: chạy lại từ notebook tạo bảng upstream.
+Dừng hệ thống nhưng giữ volume dữ liệu:
 
-pandas dtypes must be int, float or bool: aoi: image cũ chưa chuẩn hóa aoi_type. Chạy docker compose up -d --build jupyter.
-
-Spark WindowExec No Partition Defined: đây là cảnh báo hiệu năng; xem task đang chạy và chờ flow hoàn tất trước khi kết luận lỗi.
-
-Khi dashboard báo thiếu hoặc lẫn lần chạy, kiểm tra nhật ký `lakehouse_pipeline_runs`, chạy lại flow và bấm làm mới sau khi có `COMPLETED`.
-
-Dừng service nhưng giữ volume:
-
-~~~powershell
+```powershell
 docker compose down
-~~~
+```
 
-Xóa toàn bộ volume local:
-
-~~~powershell
-docker compose down -v
-~~~
+> **Cảnh báo:** Chỉ khi muốn xóa dữ liệu local trong các Docker volume (MinIO, MySQL và volume khác) mới dùng `docker compose down -v`. Lệnh này không xóa CSV trong repo nhưng có thể xóa các bảng đã xử lý; cần tạo lại bucket và chạy lại pipeline.
 
 ## 12. Tài liệu tham khảo và giới hạn
 
-Dataset hiện chỉ đại diện cho Yantai, không được suy rộng kết quả sang thành phố khác. Protocol P dùng toPandas cho khoảng 206 nghìn dòng, phù hợp phạm vi đồ án hiện tại nhưng chưa phải thiết kế huấn luyện phân tán cho dữ liệu rất lớn.
+### Cấu trúc repository
 
-Nguồn tham khảo:
+```text
+Lakehouse-LaDe/
+├── config/          # Schema và cấu hình thí nghiệm
+├── data/            # CSV Yantai
+├── docker/          # Dockerfile, cấu hình Hadoop/Hive, JAR
+├── docs/            # Kiến trúc, dữ liệu, leakage và kết quả ETA
+├── notebooks/       # Các bước audit, ETL, serving và ML
+├── pipeline/        # Prefect flow và trạng thái run
+├── dashboard/       # Streamlit, truy vấn snapshot và insight
+├── reports/         # Kết quả audit, SCD2 và thí nghiệm ETA
+├── scripts/         # Kiểm tra và chạy thí nghiệm riêng
+├── src/             # Module lakehouse và ETA dùng chung
+├── tests/           # Unit test và integration test
+├── docker-compose.yml
+└── README.md
+```
 
-- LaDe repository: https://github.com/wenhaomin/LaDe
-- LaDe dataset: https://huggingface.co/datasets/Cainiao-AI/LaDe
-- Data dictionary: docs/data_dictionary.md
-- Schema và allowlist: config/schema.yaml
-- Phân tích giới hạn: docs/eta/analysis_limits.md
+### Phạm vi và giới hạn hiện tại
+
+| Đã triển khai / có kết quả | Chưa chứng minh hoặc chưa triển khai đầy đủ |
+| :--- | :--- |
+| ETL batch, kiểm soát chất lượng, Star Schema, SCD2 | Incremental SCD2, CDC, benchmark quy mô lớn |
+| Replay CSV tăng dần, Delta MERGE và mô phỏng điều phối theo mốc | Live ingestion, nhiều writer, dự đoán trên mọi lần nhận |
+| Dashboard lịch sử, snapshot theo run ID | Công bố nguyên tử đồng thời toàn bộ bảng, vận hành doanh nghiệp |
+| ETA ngoại tuyến, hàm dự đoán đơn riêng từ mô hình khoảng đã lưu | API inference online, tiếp nhận sự kiện mới liên tục, model drift monitoring |
+| So sánh mô hình, audit leakage, nghiên cứu khoảng ETA | Loại bỏ toàn bộ leakage Protocol P, test độc lập cuối cấu hình B mặc định |
+| Replay điều phối trên Chongqing (huấn luyện lại) | Pilot thật, chứng minh giảm giao trễ hoặc chuyển nguyên mô hình sang thành phố khác |
+
+Pipeline chính dùng dữ liệu Yantai năm 2022. Protocol B và P chuyển Bronze sang pandas trên driver; chưa chứng minh huấn luyện phân tán cho dữ liệu rất lớn. Ngưỡng vượt thời lượng của dashboard là ngưỡng theo dõi, không phải cam kết SLA doanh nghiệp. Hệ thống không tối ưu tuyến đường, không tự phân công shipper và không đưa ra cam kết ETA với khách.
+
+### Đọc thêm
+
+- [LaDe research repository](https://github.com/wenhaomin/LaDe) và [dataset LaDe](https://huggingface.co/datasets/Cainiao-AI/LaDe)
+- [Data audit](docs/00_data_audit.md), [data dictionary](docs/data_dictionary.md), [schema](config/schema.yaml)
+- [Star Schema](docs/star_schema.md), [SCD2 evidence](reports/scd2/evidence.json)
+- [Notebook walkthrough](notebooks/README.md), [Prefect pipeline](pipeline/README.md)
+- [Training data lineage](docs/eta/training_data_lineage.md), [Leakage audit](docs/eta/leak_inventory.md), [Analysis and limitations](docs/eta/analysis_limits.md)
+- [Implementation status and test evidence](docs/implementation_status.md)
+- [Lakehouse-LaDe V3](docs/v3.md) · [Nghiệm thu cuối](docs/v3_acceptance.md) · [Hướng dẫn demo](docs/demo_guide.md)
+
+---
+
+*Phạm vi tài liệu là Lakehouse-LaDe V3. Phiên bản source đã chạy và các kết quả từng đợt có trong báo cáo nghiệm thu cuối.*

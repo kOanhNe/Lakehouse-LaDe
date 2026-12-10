@@ -78,6 +78,15 @@ feature_roles:
     - aoi_id
     - aoi_type
     - region_id
+  observed_completed:
+    - order_id
+    - courier_id
+    - accept_ts
+    - delivery_ts
+    - lng
+    - lat
+    - aoi_id
+    - region_id
   pending:
     - order_id
     - courier_id

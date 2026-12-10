@@ -13,6 +13,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 
 import insights
+from operations import load_dispatch, load_lifecycle
 from serving import LATEST_RUN_SQL, load_snapshot
 
 
@@ -22,6 +23,7 @@ MINT = "#9fcfca"
 AMBER = "#b84f24"
 MUTED = "#587087"
 ETA_REPORTS = Path(__file__).resolve().parents[1] / "reports" / "eta"
+REPLAY_DIR = Path(os.getenv("V3_REPLAY_DIR", str(ETA_REPORTS.parent / "v3" / "replay")))
 
 STYLE = """
 <style>
@@ -434,13 +436,114 @@ def render_methods(tables, run):
                            file_name=f"{choice}.csv", mime="text/csv")
 
 
+def render_order_lifecycle():
+    st.subheader("Tra cứu vòng đời đơn hàng")
+    with st.form("dispatch_order_lookup"):
+        order_id = st.text_input("Mã đơn hàng").strip()
+        st.form_submit_button("Tra cứu")
+    if not order_id:
+        return
+    status, order = load_lifecycle(REPLAY_DIR, order_id)
+    if status != "READY":
+        message = (
+            "Chưa thấy mã đơn này tại mốc replay hiện tại."
+            if status == "NOT_FOUND" else "Tra cứu chưa khả dụng. Hãy tải lại sau khi công bố mốc replay."
+        )
+        st.info(message)
+        return
+
+    states = {"OPEN": "Đang giao", "DELIVERED": "Đã giao", "DELIVERY_ONLY": "Thiếu lần nhận",
+              "INVALID_TIMELINE": "Thứ tự sự kiện không hợp lệ"}
+    st.write(f"**Đơn {order_id}** · {states.get(order['status'], order['status'])}")
+    stages = [("Nhận đơn", "accept_ts"), ("Ghi dự đoán", "issued_at"),
+              ("Giao đơn", "delivery_ts"), ("Đối soát", "evaluated_at")]
+    timeline = [{"Mốc": label, "Giờ Yantai": pd.Timestamp(order[column]).strftime("%H:%M:%S %d/%m/%Y")}
+                for label, column in stages if order[column]]
+    st.table(pd.DataFrame(timeline))
+    if order["issued_at"]:
+        st.write(
+            f"ETA P50 **{duration(order['p50_minutes'])}** · Khoảng 80% "
+            f"**{duration(order['lower_80_minutes'])} – {duration(order['upper_80_minutes'])}** · "
+            f"Hạn P90 **{duration(order['promise_p90_minutes'])}** từ lúc nhận"
+        )
+    else:
+        st.caption("Đơn này chưa có dự đoán tại các mốc đã công bố.")
+    if order["evaluated_at"]:
+        st.write(f"Thời lượng thực tế **{duration(order['actual_minutes'])}** · "
+                 f"Sai số tuyệt đối **{duration(order['absolute_error_minutes'])}**")
+    elif order["issued_at"]:
+        st.caption("Chưa có kết quả giao hợp lệ để đối chiếu với dự đoán.")
+
+
+def render_dispatch():
+    st.title("Điều phối mô phỏng")
+    status, snapshot = load_dispatch(REPLAY_DIR)
+    if status != "READY":
+        messages = {
+            "EMPTY": "Chưa có danh sách. Hoàn tất replay và công bố danh sách cho ca.",
+            "RUNNING": "Batch replay đang ghi dở. Chạy tiếp batch trước khi xem danh sách.",
+            "STALE": "Danh sách thuộc mốc replay cũ. Công bố lại cho mốc hiện tại.",
+            "INVALID": "Tệp điều phối chưa đọc được. Kiểm tra kết quả của lệnh công bố.",
+        }
+        st.info(messages[status])
+        return
+
+    as_of = pd.Timestamp(snapshot["as_of"])
+    st.caption(f"Dữ liệu LaDe-D trước {as_of:%H:%M %d/%m/%Y} · giờ Yantai")
+    open_card, eligible_card, review_card = st.columns(3)
+    open_card.metric("Đơn còn mở", number(snapshot["open_orders"]))
+    eligible_card.metric("Đơn đủ điều kiện", number(snapshot["eligible_orders"]))
+    review_card.metric("Đề xuất theo dõi", number(snapshot["selected_orders"]))
+    st.write(
+        f"{number(snapshot['overdue_orders'])} đơn đã qua mốc, "
+        f"{number(snapshot['unscored_orders'])} đơn chưa có điểm và "
+        f"{number(snapshot['above_deadline_p90'])} đơn đủ điều kiện có hạn P90 vượt mốc."
+    )
+    st.caption(
+        f"Mốc mô phỏng là {duration(snapshot['deadline_minutes'])} từ lúc nhận. "
+        "Xếp đơn theo hạn P90 dài nhất trước. "
+        f"Chọn tối đa 20% làm tròn lên và không quá {number(snapshot['capacity'])} lượt của ca."
+    )
+    if not snapshot["rows"]:
+        st.info("Ca này chưa có đơn được đề xuất theo dõi.")
+    else:
+        rows = pd.DataFrame(snapshot["rows"])
+        rows["accept_ts"] = pd.to_datetime(rows.accept_ts).dt.strftime("%H:%M %d/%m")
+        st.dataframe(rows, hide_index=True, width="stretch",
+                     column_config={"order_id": "Đơn", "region_id": "Vùng", "courier_id": "Shipper",
+                                    "accept_ts": "Lúc nhận", "minutes_to_deadline": "Phút còn tới mốc",
+                                    "p50_minutes": "P50 (phút)", "lower_80_minutes": "Cận dưới 80% (phút)",
+                                    "upper_80_minutes": "Cận trên 80% (phút)", "promise_p90_minutes": "Hạn P90 (phút)",
+                                    "late_risk": "P90 vượt mốc"})
+
+    evaluation = snapshot.get("evaluation")
+    if evaluation is not None:
+        st.subheader("Đối soát sau giao")
+        st.write(
+            f"Đã ghi {number(evaluation['logged'])} dự đoán. "
+            f"Đã đối soát {number(evaluation['evaluated'])}, chờ giao {number(evaluation['pending_delivery'])}, "
+            f"đã đóng chưa đối soát {number(evaluation['closed_without_evaluation'])}."
+        )
+        if evaluation["evaluated"]:
+            mae, coverage, promise = st.columns(3)
+            mae.metric("MAE P50", duration(evaluation["mae_minutes"]))
+            coverage.metric("Nằm trong khoảng 80%", percent(100 * evaluation["coverage_80"]))
+            promise.metric("Trong hạn P90", percent(100 * evaluation["met_p90"]))
+    render_order_lifecycle()
+
+
 def main():
     st.set_page_config(page_title="Giao hàng ở Yantai", layout="wide", initial_sidebar_state="expanded")
     st.markdown(STYLE, unsafe_allow_html=True)
     with st.sidebar:
         st.caption("LADE-D")
         st.markdown("### Giao hàng ở Yantai")
+        page = st.radio("Trang", ["Phân tích lịch sử", "Điều phối mô phỏng"], key="view")
         st.button("Làm mới dữ liệu", width="stretch")
+
+    if page == "Điều phối mô phỏng":
+        render_dispatch()
+        return
 
     try:
         status, run, tables = read_serving()

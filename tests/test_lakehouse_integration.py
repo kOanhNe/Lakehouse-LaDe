@@ -12,11 +12,17 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(scope="module")
 def integration_spark():
-    from pipeline.flow import steps
+    api = os.environ.get("PREFECT_API_URL")
+    if not api:
+        pytest.skip("Set PREFECT_API_URL for the batch lakehouse integration tests")
 
-    api = os.environ["PREFECT_API_URL"]
+    pytest.importorskip("pyspark", reason="Batch lakehouse integration requires Spark with Delta jars")
+    pytest.importorskip("prefect", reason="Batch lakehouse integration requires the Prefect Python package")
     with urlopen(f"{api.rstrip('/')}/health", timeout=10) as response:
         assert response.status == 200
+
+    from pipeline.flow import steps
+
     spark = steps.get_spark("lakehouse-integration")
     spark.sparkContext.setLogLevel("ERROR")
     try:

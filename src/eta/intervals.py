@@ -70,9 +70,14 @@ class EtaIntervalCalibration:
         return result
 
 
-def fit_interval_quantiles(train: pd.DataFrame, early_stopping: pd.DataFrame, features: list[str], seed: int):
+def fit_interval_quantiles(
+    train: pd.DataFrame, early_stopping: pd.DataFrame, features: list[str], seed: int, *,
+    params: dict | None = None, **fit_options,
+):
+    params = params or {}
     return [fit_accept_eta(train, early_stopping, features, seed, objective="quantile",
-                           params={"alpha": alpha, "metric": "quantile"}) for alpha in QUANTILE_LEVELS]
+                           params={**params, "alpha": alpha, "metric": "quantile"},
+                           **fit_options) for alpha in QUANTILE_LEVELS]
 
 
 @dataclass(frozen=True)
@@ -82,6 +87,7 @@ class AcceptEtaIntervalModel:
     calibration: EtaIntervalCalibration
     available_from: pd.Timestamp
     seed: int
+    close_zero_duration: bool = False
 
     def predict(self, frame: pd.DataFrame, *, deadline_minutes: float | None = None) -> pd.DataFrame:
         inputs = frame.loc[:, self.medians.index].fillna(self.medians)
@@ -92,7 +98,7 @@ class AcceptEtaIntervalModel:
         """Atomically write the native LightGBM models and their inference settings."""
         path = Path(path)
         payload = {
-            "version": 1,
+            "version": 2 if self.close_zero_duration else 1,
             "variant": QUEUE_HISTORY_VARIANT,
             "features": self.medians.index.tolist(),
             "medians": [None if pd.isna(value) else float(value) for value in self.medians],
@@ -118,7 +124,7 @@ class AcceptEtaIntervalModel:
 
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
         features = ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]
-        if (payload["version"] != 1 or payload["variant"] != QUEUE_HISTORY_VARIANT
+        if (payload["version"] not in (1, 2) or payload["variant"] != QUEUE_HISTORY_VARIANT
                 or payload["features"] != features or len(payload["lightgbm_models"]) != len(QUANTILE_LEVELS)):
             raise ValueError("Unsupported acceptance ETA model artifact")
         boosters = tuple(Booster(model_str=model) for model in payload["lightgbm_models"])
@@ -126,23 +132,34 @@ class AcceptEtaIntervalModel:
             raise ValueError("LightGBM feature order does not match the acceptance ETA contract")
         medians = pd.Series(payload["medians"], index=features, dtype=float)
         calibration = EtaIntervalCalibration(payload["interval_offset_min"], payload["promise_offset_min"])
-        return cls(boosters, medians, calibration, pd.Timestamp(payload["available_from"]), payload["seed"])
+        return cls(boosters, medians, calibration, pd.Timestamp(payload["available_from"]), payload["seed"],
+                   close_zero_duration=payload["version"] == 2)
 
 
 def fit_accept_intervals(samples: pd.DataFrame, orders: pd.DataFrame, *,
-                         seed: int = 42) -> tuple[AcceptEtaIntervalModel, pd.DataFrame]:
+                         seed: int = 42, close_zero_duration: bool = False) -> tuple[AcceptEtaIntervalModel, pd.DataFrame]:
     """Fit before the last development window and return that window for offline scoring."""
     train, validation, scored = next(rolling_origin_rows(samples, orders, last_only=True))
     early_stopping, conformal = split_interval_calibration(validation, orders)
+    model = fit_interval_partitions(train, early_stopping, conformal, seed=seed, close_zero_duration=close_zero_duration,
+                                    available_from=scored.query_ts.min().normalize())
+    return model, scored
+
+
+def fit_interval_partitions(
+    train: pd.DataFrame, early_stopping: pd.DataFrame, conformal: pd.DataFrame, *,
+    available_from: pd.Timestamp, seed: int, close_zero_duration: bool, **fit_options,
+) -> AcceptEtaIntervalModel:
+    """Fit on a caller's dated fit, tuning and conformal partitions."""
     features = ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]
-    models = fit_interval_quantiles(train, early_stopping, features, seed)
+    models = fit_interval_quantiles(train, early_stopping, features, seed, **fit_options)
     quantiles = np.column_stack([model.predict(conformal) for model in models])
     calibration = EtaIntervalCalibration.fit(conformal[TARGET].to_numpy(), quantiles)
-    model = AcceptEtaIntervalModel(
-        tuple(model.estimator.booster_ for model in models), models[0].medians.astype(float),
-        calibration, scored.query_ts.min().normalize(), seed,
+    medians = pd.to_numeric(models[0].medians).astype(float)
+    return AcceptEtaIntervalModel(
+        tuple(model.estimator.booster_ for model in models), medians,
+        calibration, available_from, seed, close_zero_duration=close_zero_duration,
     )
-    return model, scored
 
 
 def predict_order(model: AcceptEtaIntervalModel, order: Mapping, history: pd.DataFrame,
@@ -151,7 +168,7 @@ def predict_order(model: AcceptEtaIntervalModel, order: Mapping, history: pd.Dat
     accept_ts = pd.Timestamp(order.get("accept_ts"))
     if pd.notna(accept_ts) and accept_ts.tzinfo is None and accept_ts < model.available_from:
         raise ValueError(f"Model requires an acceptance time on or after {model.available_from}")
-    inputs = observed_order_features(order, history)
+    inputs = observed_order_features(order, history, close_zero_duration=model.close_zero_duration)
     prediction = model.predict(inputs, deadline_minutes=deadline_minutes).iloc[0].to_dict()
     return {"order_id": str(order["order_id"]), "deadline_minutes": deadline_minutes, **prediction}
 
