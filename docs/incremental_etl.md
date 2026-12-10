@@ -76,6 +76,14 @@ trị nên lần thử lại không tạo bản ghi trùng. Gọi lại mốc đ
 chạy 0 batch. Đọc trực tiếp Delta giữa hai commit có thể thấy tiến độ
 khác nhau; người đọc cần kiểm tra checkpoint trước khi công bố snapshot.
 
+Khi checkpoint đã commit dữ liệu, Replay kiểm tra cả hai đường dẫn có
+nhận diện được là bảng Delta trước khi chạy tiếp hoặc trả về 0 batch.
+Nếu thiếu bảng, lỗi nêu tên bảng và giữ nguyên `cursor`, `pending_until`.
+Batch đầu tiên còn dở vẫn có thể tạo bảng còn thiếu khi `cursor` trùng
+sự kiện đầu tiên của CSV. Quy tắc áp dụng cho Delta cục bộ và MinIO/S3A.
+Khôi phục bảng từ bản sao đúng checkpoint hoặc phát lại vào kho mới.
+Dùng `--verify` để đối soát nội dung với full replay tại cùng cutoff.
+
 Khóa file và thay file nguyên tử chỉ chạy trên thư mục checkpoint cục
 bộ. Trong Docker nên đặt dưới thư mục `reports/v3/` được bind mount vào
 Jupyter. Giữ một bản checkpoint bền vững và một tiến trình ghi cho mỗi

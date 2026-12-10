@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 from time import sleep
 from uuid import uuid4
 
+from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession, functions as F
 
 from lakehouse.common import create_spark, parse_timestamp, require_unique_orders
@@ -200,6 +201,11 @@ def _time_literal(value: datetime):
     return F.lit(value.isoformat(sep=" ")).cast("timestamp")
 
 
+def _first_event_time(events: DataFrame) -> datetime | None:
+    first = events.select(F.date_format(F.min("event_ts"), "yyyy-MM-dd HH:mm:ss")).first()[0]
+    return local_timestamp(first) if first is not None else None
+
+
 def _verify_table(expected: DataFrame, actual: DataFrame, name: str) -> int:
     actual = actual.select(*expected.columns)
     if expected.exceptAll(actual).unionByName(actual.exceptAll(expected)).limit(1).count():
@@ -256,6 +262,7 @@ def run_replay(
         delta_root = storage.get("delta_root", warehouse)
         if state is None and any((warehouse / name).exists() for name in (BRONZE_EVENTS, SILVER_ORDERS)):
             raise ValueError("Replay tables already exist without a checkpoint")
+        raw = None
         if state is not None:
             cursor = local_timestamp(state["cursor"])
             pending = local_timestamp(state["pending_until"]) if state["pending_until"] else None
@@ -263,10 +270,22 @@ def run_replay(
                 raise ValueError("Replay checkpoint has an invalid pending cutoff")
             if until < (pending or cursor):
                 raise ValueError("Replay cutoff cannot move backwards. Use a new warehouse.")
+            missing = [name for name in (BRONZE_EVENTS, SILVER_ORDERS)
+                       if not DeltaTable.isDeltaTable(spark, _delta_uri(delta_location(delta_root, name)))]
+            if missing:
+                # Only the first pending batch still starts at the first event in the source.
+                if pending is not None:
+                    raw = read_bronze_csv(spark, source.as_uri())
+                if pending is None or cursor != _first_event_time(build_events(raw)):
+                    raise ValueError(
+                        f"Replay checkpoint has committed data but Delta tables are missing or invalid: "
+                        f"{', '.join(missing)} under {delta_root}. Restore the tables or replay into a new warehouse."
+                    )
             if until == cursor and not verify:
                 return {**state, "batches": 0}
 
-        raw = read_bronze_csv(spark, source.as_uri())
+        if raw is None:
+            raw = read_bronze_csv(spark, source.as_uri())
         require_unique_orders(raw)
         issues_path = warehouse / TIMESTAMP_ISSUES
         if not issues_path.exists():
@@ -275,11 +294,11 @@ def run_replay(
                                            "issues": [row.asDict() for row in issues]})
         events = build_events(raw).persist()
         try:
-            first = events.select(F.date_format(F.min("event_ts"), "yyyy-MM-dd HH:mm:ss")).first()[0]
-            if first is None or until <= local_timestamp(first):
+            first = _first_event_time(events)
+            if first is None or until <= first:
                 raise ValueError("Cutoff must follow the first observed event")
             if state is None:
-                cursor, pending = local_timestamp(first), None
+                cursor, pending = first, None
                 state = {**source_info, **storage, "cursor": cursor.isoformat(), "pending_until": pending}
 
             batches = 0

@@ -128,11 +128,17 @@ docker compose exec -T jupyter python -m scripts.experiments.run_eta_v3 --output
 
 ## 8. Giới hạn
 
-Các cửa sổ Yantai đã được xem trong nghiên cứu. Protocol P còn các
-phụ thuộc nhìn trước đã công bố. Cờ 360 phút và lựa chọn 20 đơn phục vụ
-replay, với hiệu quả can thiệp thực tế chưa được đo. Kết quả Chongqing
-giới hạn ở mô hình huấn luyện lại và cohort của nghiên cứu đó.
+MAE 94,85 phút của Phase 1 V3 là kết quả trên cửa sổ phát triển Yantai.
+Chưa có holdout độc lập chưa từng được xem hoặc bằng chứng tổng quát hóa
+sang dữ liệu doanh nghiệp mới. Protocol P còn các phụ thuộc nhìn trước
+đã công bố. Cờ 360 phút và lựa chọn 20 đơn phục vụ replay, với hiệu quả
+can thiệp thực tế chưa được đo. Kết quả Chongqing giới hạn ở mô hình
+huấn luyện lại và cohort của nghiên cứu đó.
 [Giới hạn, leakage và nghiên cứu đối chứng](docs/eta/analysis_limits.md)
+
+MySQL ghi từng bảng serving riêng lẻ. Truy vấn trực tiếp có thể thấy dữ
+liệu đang cập nhật. Dashboard kiểm tra run ID và trạng thái lúc bắt đầu
+và sau khi đọc để chỉ hiển thị dữ liệu của một lượt hoàn tất.
 
 ## 9. Kiểm tra và test
 

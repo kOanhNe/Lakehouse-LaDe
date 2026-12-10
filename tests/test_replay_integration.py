@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -158,3 +159,122 @@ def test_late_acceptance_updates_delivery_only_without_changing_immutable_events
     observed = replay.read_delta(delta_spark, bronze)
     assert {item.event_id for item in observed.collect()} == {"late/ACCEPTED", "late/DELIVERED"}
     assert observed.count() == 2 and replay.read_delta(delta_spark, silver).first() == resolved
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("interruption", "expected_tables"), [
+    ("before_tables", (False, False)),
+    ("after_bronze", (True, False)),
+    ("before_checkpoint_commit", (True, True)),
+])
+def test_first_batch_recovers_with_incomplete_tables(delta_spark, write_lade_csv, tmp_path, monkeypatch,
+                                                     interruption, expected_tables):
+    from lakehouse import replay
+
+    source = write_lade_csv(tmp_path / "orders.csv", [{"order_id": "first"}])
+    warehouse = tmp_path / "replay"
+    state_path = warehouse / replay.REPLAY_STATE
+    final = replay.local_timestamp("2022-06-04T09:01:00")
+    merge_rows = replay.merge_rows
+    write_checkpoint = replay.write_json_atomic
+
+    def interrupt(*_args, **_kwargs):
+        raise RuntimeError("injected first-batch interruption")
+
+    def interrupt_after_bronze(rows, path, key, **kwargs):
+        merge_rows(rows, path, key, **kwargs)
+        if key == "event_id":
+            interrupt()
+
+    def interrupt_checkpoint(path, payload):
+        if path == state_path and payload["pending_until"] is None:
+            interrupt()
+        write_checkpoint(path, payload)
+
+    with monkeypatch.context() as patch:
+        if interruption == "before_tables":
+            patch.setattr(replay, "merge_event_batch", interrupt)
+        elif interruption == "after_bronze":
+            patch.setattr(replay, "merge_rows", interrupt_after_bronze)
+        else:
+            patch.setattr(replay, "write_json_atomic", interrupt_checkpoint)
+        with pytest.raises(RuntimeError, match="first-batch interruption"):
+            replay.run_replay(delta_spark, source, warehouse, final)
+
+    pending = json.loads(state_path.read_bytes())
+    assert pending["cursor"] == "2022-06-04T08:00:00" and pending["pending_until"] == final.isoformat()
+    assert tuple((warehouse / name).exists() for name in (replay.BRONZE_EVENTS, replay.SILVER_ORDERS)) == expected_tables
+    resumed = replay.run_replay(delta_spark, source, warehouse, final, verify=True)
+    assert (resumed["events"], resumed["orders"], resumed["batches"]) == (2, 1, 1)
+    assert resumed["pending_until"] is None
+    checkpoint = state_path.read_bytes()
+    assert replay.run_replay(delta_spark, source, warehouse, final)["batches"] == 0
+    assert state_path.read_bytes() == checkpoint
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("minio_prefix", [None, "s3a://lakehouse/replay-table-loss-tests"], ids=["local", "minio"])
+def test_replay_rejects_missing_committed_tables(delta_spark, write_lade_csv, tmp_path, monkeypatch, minio_prefix):
+    if minio_prefix and not os.environ.get("MINIO_ENDPOINT"):
+        pytest.skip("Set MINIO_ENDPOINT for the MinIO checkpoint recovery test")
+    from lakehouse import replay
+
+    source = write_lade_csv(tmp_path / "orders.csv", [
+        {"order_id": "old"},
+        {"order_id": "new", "accept_time": "06-04 10:00:00", "delivery_time": "06-04 10:30:00"},
+    ])
+    warehouse = tmp_path / "replay"
+    state_path = warehouse / replay.REPLAY_STATE
+    first = replay.local_timestamp("2022-06-04T09:30:00")
+    final = replay.local_timestamp("2022-06-04T11:00:00")
+    spark = delta_spark
+    committed = replay.run_replay(spark, source, warehouse, first, minio_prefix=minio_prefix, verify=True)
+    assert (committed["events"], committed["orders"]) == (2, 1)
+    checkpoint = state_path.read_bytes()
+    delta_root = committed.get("delta_root", warehouse)
+    if minio_prefix:
+        assert delta_root.startswith(f"{minio_prefix}/replay-")
+
+    bronze, silver = replay.BRONZE_EVENTS, replay.SILVER_ORDERS
+    hadoop_path = spark._jvm.org.apache.hadoop.fs.Path
+    tables = {name: hadoop_path(replay._delta_uri(replay.delta_location(delta_root, name))) for name in (bronze, silver)}
+    fs = tables[bronze].getFileSystem(spark.sparkContext._jsc.hadoopConfiguration())
+    for names in ((bronze,), (silver,), (bronze, silver)):
+        moved = [(tables[name], hadoop_path(tables[name].getParent(), f"{name}-hidden")) for name in names]
+        for original, backup in moved:
+            assert fs.rename(original, backup)
+        for cutoff in (first, final):
+            with pytest.raises(ValueError, match="Delta tables are missing or invalid") as error:
+                replay.run_replay(spark, source, warehouse, cutoff)
+            assert all(name in str(error.value) for name in names)
+            assert state_path.read_bytes() == checkpoint
+            assert all(not fs.exists(path) for path, _backup in moved)
+        for original, backup in moved:
+            assert fs.rename(backup, original)
+
+    def interrupt(*_args, **_kwargs):
+        raise RuntimeError("injected later-batch interruption")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(replay, "merge_event_batch", interrupt)
+        with pytest.raises(RuntimeError, match="later-batch interruption"):
+            replay.run_replay(spark, source, warehouse, final)
+    checkpoint = state_path.read_bytes()
+    pending = json.loads(checkpoint)
+    assert pending["cursor"] == first.isoformat() and pending["pending_until"] == final.isoformat()
+
+    # Simulate a directory with files and no Delta log during a later pending batch.
+    log = hadoop_path(tables[silver], "_delta_log")
+    moved_log = hadoop_path(tables[silver], "_hidden_delta_log")
+    assert fs.rename(log, moved_log)
+    with pytest.raises(ValueError, match=f"Delta tables are missing or invalid: {silver}"):
+        replay.run_replay(spark, source, warehouse, final)
+    assert state_path.read_bytes() == checkpoint
+    assert not fs.exists(log)
+    assert fs.rename(moved_log, log)
+
+    resumed = replay.run_replay(spark, source, warehouse, final, verify=True)
+    assert (resumed["events"], resumed["orders"], resumed["batches"]) == (4, 2, 1)
+    checkpoint = state_path.read_bytes()
+    assert replay.run_replay(spark, source, warehouse, final)["batches"] == 0
+    assert state_path.read_bytes() == checkpoint
