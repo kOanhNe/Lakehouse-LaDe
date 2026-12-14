@@ -87,7 +87,6 @@ services:
       MYSQL_USER: ${MYSQL_USER:-delivery}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
       PREFECT_API_URL: http://prefect:4200/api
-      PYTHONPATH: /home/jovyan/work:/home/jovyan/work/src:/usr/local/spark/python:/usr/local/spark/python/lib/py4j-0.10.9.7-src.zip
       SPARK_IVY_DIR: /tmp/lakehouse-ivy
       PYSPARK_SUBMIT_ARGS: >-
         --master local[2]
