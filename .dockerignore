@@ -12,3 +12,7 @@ reports
 .venv
 .worktrees
 **/*.egg-info
+
+*.env
+*.zip
+*.bundle

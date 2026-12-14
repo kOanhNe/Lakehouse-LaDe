@@ -14,13 +14,11 @@ PACKAGES = (
 
 
 def create_spark(app_name):
-    local = os.getenv("APP_ENV", "local").lower() in ("local", "dev")
-    defaults = {
-        "MINIO_ENDPOINT": "http://minio:9000",
-        "MINIO_ACCESS_KEY": "minioadmin",
-        "MINIO_SECRET_KEY": "minioadmin",
+    settings = {
+        "MINIO_ENDPOINT": os.getenv("MINIO_ENDPOINT", "http://minio:9000"),
+        "MINIO_ACCESS_KEY": os.getenv("MINIO_ACCESS_KEY"),
+        "MINIO_SECRET_KEY": os.getenv("MINIO_SECRET_KEY"),
     }
-    settings = {k: os.getenv(k, v if local else "") for k, v in defaults.items()}
     if not all(settings.values()):
         raise ValueError("Set MINIO_ENDPOINT, MINIO_ACCESS_KEY and MINIO_SECRET_KEY")
     builder = SparkSession.builder.appName(app_name)
@@ -30,6 +28,8 @@ def create_spark(app_name):
         builder = builder.config("spark.jars.packages", PACKAGES)
     return (builder
             .config("spark.jars.ivy", os.getenv("SPARK_IVY_DIR", "/tmp/lakehouse-ivy"))
+            .config("spark.ui.showConsoleProgress", "false")
+            .config("spark.databricks.delta.snapshotPartitions", "2")
             .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
             .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
             .config("spark.hadoop.fs.s3a.endpoint", settings["MINIO_ENDPOINT"])
