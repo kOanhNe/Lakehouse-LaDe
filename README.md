@@ -181,7 +181,7 @@ docker compose exec -T jupyter python -m scripts.checks.verify_batch --previous 
 docker compose exec -T jupyter python -m scripts.checks.run_notebooks --output reports/tlcn-runs/notebooks
 ~~~
 
-[Điều kiện chạy notebook](notebooks/README.md). Dùng `docker compose stop` khi kết thúc demo để giữ nguyên volume.
+[Kết quả nghiệm thu TLCN](docs/TLCN_ACCEPTANCE.md) · [Điều kiện chạy notebook](notebooks/README.md) · [Đồng bộ báo cáo Word và bằng chứng](docs/TLCN_REPORT_SYNC.md). Dùng `docker compose stop` khi kết thúc demo để giữ nguyên volume.
 
 ## Hướng phát triển KLTN
 
