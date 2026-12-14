@@ -1,11 +1,9 @@
-"""Re-run the historical A-lite/B comparison on the registered labelled cohort."""
-import argparse
+"""Regression check of the original Protocol B split and label cutoffs."""
 from pathlib import Path
 import json
 
 import pandas as pd
 
-from lakehouse import PROJECT_ROOT as ROOT
 
 from eta.dataset import B_FEATURES as FEATURES, build_eta_samples, labels_available_before, read_lade_csv, validation_rows
 from eta.model import evaluate, fit_lightgbm
@@ -42,13 +40,3 @@ def run(source: Path, protocol: str, output: Path, seed: int = 42):
               "test_rows": len(test), "validation": val_result, "test": test_result}
     print(json.dumps(result, indent=2, default=float))
     return result
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--source", type=Path, default=ROOT / "data" / "delivery_yt.csv")
-    parser.add_argument("--protocol", choices=["A-lite", "B"], default="B")
-    parser.add_argument("--output", type=Path, default=ROOT / "reports" / "eta" / "eta_predictions.csv")
-    parser.add_argument("--seed", type=int, default=42)
-    args = parser.parse_args()
-    run(args.source, args.protocol, args.output, args.seed)

@@ -28,10 +28,12 @@ def test_snapshot_requires_every_table_to_belong_to_one_completed_run():
     assert list(tables["agg_overview"]) == ["value"]
     for invalid in (good.iloc[0:0], good.drop(columns="pipeline_run_id"),
                     pd.concat([good, good.assign(pipeline_run_id="old")])):
-        status, _, tables = load_snapshot(
-            lambda: run(), lambda name: invalid if name == "eta_paper_metrics" else good,
-        )
-        assert (status, tables) == ("INCOMPLETE", {})
+        for required in TABLES:
+            status, _, tables = load_snapshot(
+                lambda: run(), lambda name: invalid if name == required else good,
+            )
+            assert (status, tables) == ("INCOMPLETE", {})
+    assert "eta_paper_metrics" not in TABLES + OPTIONAL_TABLES
 
 
 def test_intervals_are_optional_and_must_belong_to_the_current_run():

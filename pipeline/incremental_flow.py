@@ -1,4 +1,4 @@
-"""Run the V3 event replay through Prefect with a durable local checkpoint."""
+"""Run the historical event replay through Prefect with a durable local checkpoint."""
 import json
 from pathlib import Path
 
@@ -13,7 +13,7 @@ from lakehouse.replay import local_timestamp, replay_parser, run_replay
 def replay_batch_windows(
     source: str, warehouse: str, until: str, batch_hours: int, verify: bool, minio_prefix: str | None,
 ) -> dict:
-    spark = create_spark("LaDe V3 incremental replay")
+    spark = create_spark("LaDe - replay")
     try:
         return run_replay(spark, Path(source), Path(warehouse), local_timestamp(until), batch_hours=batch_hours,
                           verify=verify, minio_prefix=minio_prefix)

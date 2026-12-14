@@ -340,7 +340,7 @@ def replay_parser(description: str | None) -> argparse.ArgumentParser:
 
 def main() -> None:
     args = replay_parser(__doc__).parse_args()
-    spark = create_spark("LaDe V3 incremental replay")
+    spark = create_spark("LaDe - replay")
     try:
         result = run_replay(spark, args.source, args.warehouse, args.until, batch_hours=args.batch_hours,
                             verify=args.verify, minio_prefix=args.minio_prefix)

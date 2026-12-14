@@ -121,6 +121,11 @@ def build_dim_courier(spark):
         raise ValueError("SCD2: có dòng effective_date >= end_date")
     if h.groupBy("courier_id", "effective_date").count().filter("count > 1").count():
         raise ValueError("SCD2: trùng (courier_id, effective_date)")
+    if h.groupBy("courier_sk").count().filter("count != 1").limit(1).count():
+        raise ValueError("SCD2: khóa phiên bản không duy nhất")
+    active = h.groupBy("courier_id").agg(F.sum(F.col("is_active").cast("int")).alias("n"))
+    if active.filter("n != 1").limit(1).count():
+        raise ValueError("SCD2: cần đúng một phiên bản hiện tại cho mỗi shipper")
     h.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(config.DIM)
     return {"dim_rows": h.count(), "couriers": h.select("courier_id").distinct().count()}
 

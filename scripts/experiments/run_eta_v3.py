@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -15,10 +16,19 @@ from eta.dataset import (
 from eta.intervals import QUANTILE_LEVELS, fit_interval_partitions, interval_metrics
 from eta.metrics import accept_eta_metrics
 from lakehouse import PROJECT_ROOT
-from scripts.experiments.run_eta_accept_benchmark import region_hour_median
 
 
 STUDY_PATH = PROJECT_ROOT / "config" / "eta-phase1-v3.yaml"
+
+
+def region_hour_median(train: pd.DataFrame, scored: pd.DataFrame) -> np.ndarray:
+    """Median by region and four-hour bucket, with a pooled train fallback."""
+    group = ["candidate_region_id", "hour_bucket"]
+    train_groups = train.assign(hour_bucket=train.accept_hour.floordiv(4))
+    stats = train_groups.groupby(group)[TARGET].agg(["median", "size"])
+    medians = stats.loc[stats["size"].ge(30), "median"].rename("region_hour_median")
+    scored_groups = scored.assign(hour_bucket=scored.accept_hour.floordiv(4))
+    return scored_groups.join(medians, on=group)["region_hour_median"].fillna(train[TARGET].median()).to_numpy()
 
 
 def run(source: Path, output: Path, *, seed: int | None = None) -> dict:

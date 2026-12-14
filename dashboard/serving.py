@@ -4,7 +4,7 @@ TABLES = (
     "agg_overview", "agg_region_daily", "agg_hourly", "agg_region_summary",
     "agg_region_error", "agg_courier_performance", "ml_metrics",
     "ml_feature_importance", "eta_prediction_sample", "eta_safe_metrics",
-    "eta_paper_metrics", "pipeline_run_info",
+    "agg_region_hourly", "pipeline_run_info", "agg_daily_balance", "agg_duration", "agg_scd2", "agg_sensitivity",
 )
 OPTIONAL_TABLES = ("eta_interval_metrics",)
 

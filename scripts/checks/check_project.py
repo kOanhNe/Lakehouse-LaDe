@@ -3,11 +3,11 @@ import ast
 import csv
 import json
 import math
-import tarfile
-import zipfile
+from hashlib import sha256
+
+import yaml
 from collections import Counter
 from datetime import datetime
-from xml.etree import ElementTree
 
 from lakehouse import PROJECT_ROOT as ROOT
 from lakehouse.config import SOURCE_COLUMNS
@@ -23,13 +23,14 @@ def main():
                 ast.parse(''.join(cell['source']), filename=f'{path.name}:cell{i}')
                 cells += 1
         print(f'Notebook OK: {path.name}')
-    for path in sorted((ROOT / 'src' / 'lakehouse').glob('*.py')):
-        ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-    for path in (ROOT / 'docker/hadoop-conf').glob('*.xml'):
-        ElementTree.parse(path)
-    for path in (ROOT / 'docker/jars').glob('*.jar'):
-        with zipfile.ZipFile(path) as jar:
-            assert jar.testzip() is None, path
+    assert cells > 0, "Thiếu notebook"
+    for folder in ("src", "pipeline", "dashboard", "scripts", "tests"):
+        paths = list((ROOT / folder).rglob("*.py"))
+        assert paths, folder
+        for path in paths:
+            ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    contract = yaml.safe_load((ROOT / "config/prereg.yaml").read_bytes())["data"]
+    assert sha256((ROOT / contract["source"]).read_bytes()).hexdigest() == contract["sha256"]
     stats = Counter()
     identifiers = set()
     types = Counter()
@@ -60,14 +61,9 @@ def main():
                 except ValueError:
                     valid = False
                 stats[(prefix or 'receiver_')+'invalid_coordinates'] += not valid
-    print(f'Parsed {cells} code cells; XML/JAR integrity OK')
+    print(f'Parsed {cells} code cells; Python and CSV checksum OK')
     print('CSV:', json.dumps(dict(stats), sort_keys=True))
     print('Observed AOI codes:', sorted(types))
-    # Inspect distributions without unpacking or modifying binary inputs.
-    for path in sorted(ROOT.glob('*.tar.gz')) + sorted(ROOT.glob('*.tgz')):
-        with tarfile.open(path, 'r:gz') as archive:
-            members = [m.name for m in archive if m.isfile() and ('hadoop-client-runtime-' in m.name or 'hadoop-aws-' in m.name or 'aws-java-sdk-bundle-' in m.name)]
-        print(path.name, members)
 
 
 if __name__ == '__main__':

@@ -18,5 +18,3 @@ RUN_INFO = BASE + "pipeline_run_info"
 
 ETA_SAFE = BASE + "eta_safe_gold"
 ETA_SAFE_METRICS = BASE + "eta_safe_metrics_gold"
-ETA_PAPER = BASE + "eta_paper_gold"
-ETA_PAPER_METRICS = BASE + "eta_paper_metrics_gold"

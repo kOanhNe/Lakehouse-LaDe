@@ -1,41 +1,27 @@
-"""Compare accept-time ETA on the shared Protocol B query set."""
+"""Regression helpers for Protocol B window, calibration and seed tests."""
 from __future__ import annotations
 
-import argparse
 import hashlib
 from datetime import timedelta
-from math import ceil
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
 
-from lakehouse import PROJECT_ROOT as ROOT
+from scripts.experiments.run_eta_v3 import region_hour_median
 
 from eta.dataset import (
     OBSERVED_ACCEPT_VARIANTS, QUEUE_HISTORY_VARIANT, REGISTERED_ACCEPT_VARIANTS as VARIANTS, TARGET,
-    accept_slice_indices, attach_observed_context, build_protocol_b_samples, labels_available_before,
-    load_accept_prereg, read_lade_csv, rolling_origin_rows, split_interval_calibration, validation_rows,
+    accept_slice_indices, attach_observed_context, build_protocol_b_samples,
+    load_accept_prereg, read_lade_csv, rolling_origin_rows, split_interval_calibration,
 )
 from eta.intervals import (
     EtaIntervalCalibration, QUANTILE_COLUMNS, QUANTILE_LEVELS, fit_interval_quantiles, interval_metrics,
 )
 from eta.metrics import accept_eta_metrics, paired_cluster_bootstrap
-from eta.model import fit_accept_eta, spark_accept_eta_predictions
-from eta.splits import time_boundaries
+from eta.model import fit_accept_eta
 
 REFERENCE_VARIANT = "protocol_b_aoi_gps"
-
-
-def validation_metrics(actual: np.ndarray, predicted: np.ndarray) -> dict[str, float]:
-    error = np.abs(actual - np.maximum(predicted, 0))
-    return {
-        "acc20_pct": 100 * np.mean(error <= 20),
-        "acc30_pct": 100 * np.mean(error <= 30),
-        "mae_min": error.mean(),
-        "p90_abs_error_min": np.quantile(error, 0.9),
-    }
 
 
 def load_benchmark_samples(source: Path) -> tuple[dict, pd.DataFrame, pd.DataFrame]:
@@ -61,44 +47,6 @@ def write_report(rows: list[dict], output: Path) -> None:
     print(summary.dropna(axis="columns", how="all").round(2).to_string(index=False))
 
 
-def run(source: Path, output: Path, seeds: list[int] | None = None) -> None:
-    if source.resolve() == output.resolve():
-        raise ValueError("Output path must differ from the source CSV")
-    prereg, orders, samples = load_benchmark_samples(source)
-    if seeds is None:
-        seeds = prereg["model"]["seeds"]
-    train, validation = validation_rows(samples, orders)
-    sample_counts = {
-        "train_rows": len(train),
-        "validation_rows": len(validation),
-        "heldout_rows": int(samples.split.eq("test").sum()),
-    }
-    actual = validation[TARGET].to_numpy()
-    median = np.full(len(validation), train[TARGET].median())
-    results = [{
-        "variant": "median_train", "seed": None, **sample_counts, **validation_metrics(actual, median),
-    }]
-    for variant, features in VARIANTS.items():
-        for seed in seeds:
-            model = fit_accept_eta(train, validation, features, seed=seed)
-            predicted = model.predict(validation)
-            results.append({
-                "variant": variant, "seed": seed, **sample_counts, **validation_metrics(actual, predicted),
-            })
-
-    write_report(results, output)
-
-
-def region_hour_median(train: pd.DataFrame, scored: pd.DataFrame) -> np.ndarray:
-    """Median by region and four-hour bucket, with a pooled train fallback."""
-    group = ["candidate_region_id", "hour_bucket"]
-    train_groups = train.assign(hour_bucket=train.accept_hour.floordiv(4))
-    stats = train_groups.groupby(group)[TARGET].agg(["median", "size"])
-    medians = stats.loc[stats["size"].ge(30), "median"].rename("region_hour_median")
-    scored_groups = scored.assign(hour_bucket=scored.accept_hour.floordiv(4))
-    return scored_groups.join(medians, on=group)["region_hour_median"].fillna(train[TARGET].median()).to_numpy()
-
-
 def region_hour_quantiles(train: pd.DataFrame, scored: pd.DataFrame) -> np.ndarray:
     """Use training quantiles for the median baseline's region and time buckets."""
     group = ["candidate_region_id", "hour_bucket"]
@@ -110,67 +58,6 @@ def region_hour_quantiles(train: pd.DataFrame, scored: pd.DataFrame) -> np.ndarr
     return scored_groups.join(quantiles, on=group)[list(QUANTILE_LEVELS)].fillna(fallback).to_numpy()
 
 
-def holdout_metrics(actual: np.ndarray, predicted: np.ndarray) -> dict[str, float]:
-    residual = actual - predicted
-    metrics = validation_metrics(actual, predicted)
-    metrics["acc60_pct"] = 100 * np.mean(np.abs(residual) <= 60)
-    metrics["underestimate_gt60_pct"] = 100 * np.mean(residual > 60)
-    return metrics
-
-
-def candidate_metrics(actual: np.ndarray, predicted: np.ndarray,
-                      validation_residual: np.ndarray) -> dict[str, float]:
-    lower_offset, upper_offset = np.quantile(validation_residual, [0.10, 0.90])
-    lower = np.maximum(0, predicted + lower_offset)
-    upper = np.maximum(0, predicted + upper_offset)
-
-    slow = actual > 180
-    flagged = np.argsort(-predicted, kind="stable")[:ceil(0.10 * len(actual))]
-    return {
-        "interval_coverage_pct": 100 * np.mean((actual >= lower) & (actual <= upper)),
-        "interval_median_width_min": np.median(upper - lower),
-        "over_180_prevalence_pct": 100 * np.mean(slow),
-        "flagged_rows": len(flagged),
-        "flagged_over_180_pct": 100 * np.mean(slow[flagged]),
-        "over_180_recall_pct": 100 * np.sum(slow[flagged]) / max(1, np.sum(slow)),
-    }
-
-
-def run_holdout(source: Path, output: Path) -> None:
-    if source.resolve() == output.resolve():
-        raise ValueError("Output path must differ from the source CSV")
-    prereg, orders, samples = load_benchmark_samples(source)
-    train, validation = validation_rows(samples, orders)
-    test_start = time_boundaries(samples, "query_ts").validation_end
-    validation = labels_available_before(validation, orders, test_start)
-    test = samples.loc[samples.split.eq("test")].sort_values(["query_ts", "order_id"])
-    sample_counts = {
-        "train_rows": len(train), "validation_rows": len(validation), "test_rows": len(test),
-    }
-    print(f"Fit/validation/test rows {sample_counts}, holdout from {test_start.date()}", flush=True)
-    actual = test[TARGET].to_numpy()
-    results = []
-    for variant, predicted in (
-        ("median_train", np.full(len(test), train[TARGET].median())),
-        ("median_region_hour", region_hour_median(train, test)),
-    ):
-        results.append({"variant": variant, "seed": None, **sample_counts, **holdout_metrics(actual, predicted)})
-
-    for variant in ("protocol_b", "protocol_b_aoi_gps"):
-        features = VARIANTS[variant]
-        for seed in prereg["model"]["seeds"]:
-            model = fit_accept_eta(train, validation, features, seed=seed)
-            predicted = model.predict(test)
-            row = {"variant": variant, "seed": seed, **sample_counts, **holdout_metrics(actual, predicted)}
-            if variant == "protocol_b_aoi_gps":
-                residual = validation[TARGET].to_numpy() - model.predict(validation)
-                row.update(candidate_metrics(actual, predicted, residual))
-            results.append(row)
-            print(f"Scored {variant}, seed {seed}", flush=True)
-
-    write_report(results, output)
-
-
 def rolling_metrics(actual, predicted) -> dict:
     metrics = accept_eta_metrics(actual, predicted)
     metrics.pop("rmse")
@@ -178,21 +65,15 @@ def rolling_metrics(actual, predicted) -> dict:
     return metrics
 
 
-def run_rolling_origin(source: Path, output: Path, seeds: list[int] | None = None, *, spark=None) -> None:
+def run_rolling_origin(source: Path, output: Path, seeds: list[int] | None = None) -> None:
     """Score only development query dates, on the same orders for every variant."""
     if source.resolve() == output.resolve():
         raise ValueError("Output path must differ from the source CSV")
     prereg, orders, registered = load_benchmark_samples(source)
     seeds = seeds or prereg["model"]["seeds"]
     observed = attach_observed_context(registered, orders.reset_index())
-    spark_variants = ("spark_lr", "spark_gbt_absolute", "spark_gbt_calibrated")
-    if spark is None:
-        reference = REFERENCE_VARIANT
-        variants = {reference: VARIANTS[reference], **OBSERVED_ACCEPT_VARIANTS}
-    else:
-        reference = QUEUE_HISTORY_VARIANT
-        feature_set = OBSERVED_ACCEPT_VARIANTS[reference]
-        variants = dict.fromkeys((reference, *spark_variants), feature_set)
+    reference = REFERENCE_VARIANT
+    variants = {reference: VARIANTS[reference], QUEUE_HISTORY_VARIANT: OBSERVED_ACCEPT_VARIANTS[QUEUE_HISTORY_VARIANT]}
     predictions = {
         ("median_region_hour", None): [],
         **{(variant, seed): [] for variant in variants for seed in seeds},
@@ -211,24 +92,15 @@ def run_rolling_origin(source: Path, output: Path, seeds: list[int] | None = Non
         print(f"Window {fold} [{start}, {end}) | fit={len(train)} "
               f"calibration={len(calibration)} score={len(scored)}", flush=True)
         for (variant, seed), previous in predictions.items():
-            diagnostics = {}
             if seed is None:
                 predicted = region_hour_median(train, scored)
-            elif variant in spark_variants:
-                predicted = spark_accept_eta_predictions(
-                    spark, observed.loc[train.index], observed.loc[calibration.index],
-                    observed.loc[scored.index], variants[variant], variant, seed,
-                    diagnostics=diagnostics,
-                )
             else:
                 frame = registered if variant == REFERENCE_VARIANT else observed
                 model = fit_accept_eta(frame.loc[train.index], frame.loc[calibration.index], variants[variant], seed)
                 predicted = model.predict(frame.loc[scored.index])
             previous.append(predicted)
             metrics = rolling_metrics(actual, predicted)
-            results.append({"variant": variant, "seed": seed, **scope, **metrics, **diagnostics})
-            tree_count = f" trees={diagnostics['gbt_trees']}" if diagnostics else ""
-            print(f"  {variant} seed={seed} MAE={metrics['mae']:.2f}{tree_count}", flush=True)
+            results.append({"variant": variant, "seed": seed, **scope, **metrics})
 
     scored = pd.concat(score_windows, verify_integrity=True)
     actual = scored[TARGET].to_numpy()
@@ -347,56 +219,3 @@ def run_interval_benchmark(source: Path, output: Path, seeds: list[int] | None =
     if predictions_output is not None:
         predictions_output.parent.mkdir(parents=True, exist_ok=True)
         pd.concat(per_order, ignore_index=True).to_csv(predictions_output, index=False, float_format="%.8f")
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=ROOT / "data" / "delivery_yt.csv")
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--seeds", "--seed", type=int, nargs="+", help="Model seeds (intervals and Spark default to 42)")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--holdout", action="store_true", help="Evaluate the frozen validation-selected candidate")
-    mode.add_argument("--rolling-origin", action="store_true", help="Compare features on development dates only")
-    mode.add_argument("--intervals", action="store_true", help="Evaluate calibrated ETA intervals on development dates")
-    parser.add_argument("--spark", action="store_true", help="Compare Spark LR/GBT with LightGBM on rolling-origin rows")
-    parser.add_argument("--predictions-output", type=Path, help="Per-order CSV for --intervals")
-    parser.add_argument("--deadline-minutes", type=float, help="Optional deadline from acceptance for interval risk flags")
-    args = parser.parse_args()
-    if args.spark and not args.rolling_origin:
-        parser.error("--spark uses the --rolling-origin evaluation")
-    if not args.intervals and (args.predictions_output is not None or args.deadline_minutes is not None):
-        parser.error("--predictions-output and --deadline-minutes use the --intervals evaluation")
-    if args.intervals:
-        output = args.output or ROOT / "reports" / "eta" / "eta_accept_intervals_rolling.csv"
-        run_interval_benchmark(args.source, output, args.seeds, predictions_output=args.predictions_output,
-                               deadline_minutes=args.deadline_minutes)
-    elif args.holdout:
-        if args.seeds is not None:
-            parser.error("--holdout uses the frozen seeds from prereg.yaml")
-        output = args.output or ROOT / "reports" / "eta" / "eta_accept_benchmark_holdout.csv"
-        run_holdout(args.source, output)
-    elif args.rolling_origin:
-        if args.spark:
-            from pyspark.sql import SparkSession
-
-            spark = (SparkSession.builder.master("local[2]").appName("ETA rolling-origin")
-                     .config("spark.sql.shuffle.partitions", "8")
-                     .config("spark.sql.execution.arrow.pyspark.enabled", "true").getOrCreate())
-            spark.sparkContext.setLogLevel("ERROR")
-            output = args.output or ROOT / "reports" / "eta" / "eta_accept_spark_calibrated_rolling.csv"
-            with TemporaryDirectory(prefix="eta-spark-checkpoints-") as checkpoint_dir:
-                try:
-                    spark.sparkContext.setCheckpointDir(Path(checkpoint_dir).as_uri())
-                    run_rolling_origin(args.source, output, args.seeds or [42], spark=spark)
-                finally:
-                    spark.stop()
-        else:
-            output = args.output or ROOT / "reports" / "eta" / "eta_accept_benchmark_rolling.csv"
-            run_rolling_origin(args.source, output, args.seeds)
-    else:
-        output = args.output or ROOT / "reports" / "eta" / "eta_accept_benchmark_validation.csv"
-        run(args.source, output, args.seeds)
-
-
-if __name__ == "__main__":
-    main()

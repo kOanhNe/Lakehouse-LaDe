@@ -1,9 +1,4 @@
-"""Vectorized construction of an accept-time ETA experiment table.
-
-Phạm vi: đây là bài toán PHỤ "ETA lúc nhận đơn" (query_ts = accept_ts, nhãn =
-delivery_minutes). Nó dùng để định lượng leakage (A-lite so với B). Bài toán ETA
-của bài báo LaDe (truy vấn lúc giao xong, nhãn 1-120 phút) nằm ở paper_protocol.py.
-"""
+"""Tạo đặc trưng lúc nhận, ghép nhãn và chia cửa sổ thời gian."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -107,19 +102,11 @@ def build_eta_samples(events: pd.DataFrame, protocol: str = "B", max_per_courier
                       seed: int = 42, *, include_aoi_gps: bool = False) -> pd.DataFrame:
     """Create one label row per accepted candidate.
 
-    Protocol A-lite uses the courier's full-file average and is intentionally
-    leaky. Protocol B uses only deliveries completed by the query timestamp.
-    Both protocols use the same candidate rows and event-time computation.
-
-    Theo prereg.yaml, mỗi (shipper, ngày) chỉ giữ tối đa ``max_per_courier_day`` truy vấn,
-    chọn bằng băm xác định (``query_grid``, seed cố định) nên A-lite và B có CÙNG tập
-    truy vấn ("common spine"). Đặt None để giữ mọi đơn. Đặc trưng vẫn tính trên toàn bộ
-    lịch sử của shipper trước khi lấy mẫu.
-
-    Set ``include_aoi_gps`` to attach AOI history and GPS distance for the validation experiment.
+    Giới hạn theo shipper và ngày sau khi chọn nhãn dương. Flow thay đặc
+    trưng bằng lịch sử quan sát trên toàn bộ sự kiện ở bước tiếp theo.
     """
-    if protocol not in {"A-lite", "B"}:
-        raise ValueError("protocol must be 'A-lite' or 'B'")
+    if protocol != "B":
+        raise ValueError("Only Protocol B is supported")
     required = {"order_id", "courier_id", "lat", "lng", "accept_ts", "delivery_ts",
                 "delivery_gps_lat", "delivery_gps_lng", "delivery_minutes"}
     missing = required - set(events.columns)
@@ -144,7 +131,6 @@ def build_eta_samples(events: pd.DataFrame, protocol: str = "B", max_per_courier
         past_avg = np.full(len(group), np.nan, dtype=float)
         has_history = query_k > 0
         past_avg[has_history] = prefix[query_k[has_history]] / query_k[has_history]
-        all_avg = float(group.delivery_minutes.mean())
         last_pos = np.full(len(group), -1, dtype=int)
         has_last = query_k > 0
         last_pos[has_last] = completed_order[query_k[has_last] - 1]
@@ -159,7 +145,7 @@ def build_eta_samples(events: pd.DataFrame, protocol: str = "B", max_per_courier
             "query_ts": group.accept_ts, "courier_day": group.accept_ts.dt.strftime("%Y-%m-%d"),
             "target_remaining_minutes": group.delivery_minutes.astype(float),
             "pending_order_count": pending.astype(int), "completed_order_count": query_k.astype(int),
-            "courier_avg_min": (all_avg if protocol == "A-lite" else past_avg),
+            "courier_avg_min": past_avg,
             "distance_to_last_delivery_km": distance,
             "candidate_lat": group.lat, "candidate_lng": group.lng,
             "candidate_aoi_type": group.aoi_type, "candidate_region_id": group.region_id,

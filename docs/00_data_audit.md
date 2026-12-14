@@ -1,34 +1,22 @@
-# 00 — Data audit trước Silver
+# Kiểm kê trước Silver
 
-Chạy từ thư mục gốc:
+[Notebook 00](../notebooks/00_data_audit.ipynb) đọc từng cột dạng chuỗi, kiểm checksum nguồn và tạo cờ chất lượng trên tất cả các dòng. [Đối soát độc lập](../scripts/checks/doi_soat_nghiep_vu.py) nhóm sau khi kiểm hai mốc thời gian.
 
-```powershell
-python -m scripts.checks.profile_delivery --source data/delivery_yt.csv --output reports/data
-```
+~~~powershell
+docker compose exec -T jupyter python -m scripts.checks.doi_soat_nghiep_vu --threshold 485 --output reports/tlcn-runs/audit.json --hinh reports/tlcn-runs/charts
+~~~
 
-Script đọc toàn bộ 206.431 dòng ở dạng chuỗi, giữ nguyên raw input và tạo các bảng
-EDA trong `reports/data/tables/`. Không có bộ lọc nào được áp dụng ngầm. Các cột
-`q_*` chỉ là cờ chất lượng để đo lường trước khi quyết định policy Silver.
+Đặt ngưỡng theo bảng pipeline_run_info. Chọn đường dẫn đầu ra mới. Cờ có thể chồng lấn nên không cộng các nhóm lỗi để suy ra số đơn bị loại.
 
-Các quyết định phải dựa trên những bảng sau:
+| Điều kiện | Cách xử lý |
+|---|---|
+| Mã trống, trùng hoặc sai thứ tự 17 cột | Dừng trước khi ghi Bronze |
+| Thiếu mốc hoặc giao không sau nhận | Rejected ghi lý do. Trên nguồn hiện có 369 dòng bằng 0 |
+| Nhận và giao khác ngày | 2.987 đơn, bao gồm 337 đơn có thời lượng tối đa 24 giờ |
+| Trên 24 giờ | 2.650 đơn. Giữ để tính chỉ số và so độ nhạy |
+| GPS nhận không hợp lệ | 2.424 dòng nguồn. Kiểm tra thời lượng riêng, không loại chỉ vì thiếu tọa độ |
 
-- `column_profile.csv`: kiểu và mức thiếu dữ liệu;
-- `quantiles.csv`: phân phối thời lượng, khoảng cách và độ trễ GPS;
-- `quality_flags.csv`: tỷ lệ từng lỗi;
-- `cohort_sensitivity.csv`: tác động của từng bộ lọc;
-- `split_profile.csv`: phân phối theo train/validation/test;
-- `anomaly_examples.csv`: ví dụ dòng bị gắn cờ.
-
-Ngưỡng `>24h` và `50 km` không phải quy tắc làm sạch mặc định. Chúng chỉ được
-dùng để định nghĩa cohort mô hình sau khi đã báo cáo tỷ lệ bị loại và phân tích độ
-nhạy. Dữ liệu Silver vẫn phải giữ bảng rejected cùng `reject_reason` để truy vết.
-
-Audit hiện tại trên file local có 206.431 dòng: 369 dòng có thời lượng bằng 0,
-2.650 dòng dài hơn 24 giờ, 2.424 dòng có accept GPS không hợp lệ và 122 dòng có
-khoảng cách stop–accept GPS lớn hơn 50 km. Vì vậy các ngưỡng này phải được báo cáo
-như policy tạo cohort, không được gọi là quy luật tự nhiên của dữ liệu.
-
-## Nguồn LaDe
+Mỗi ngày phân tích dùng giờ Yên Đài. Thời gian giao qua tháng 11 vẫn được tính cho những đơn nhận trong tháng 10. Kiểm tra SCD2 trên Silver giúp tránh trộn số shipper từ toàn bộ CSV với những người có đơn hợp lệ.
 
 - [Data card LaDe-D cho dữ liệu giao hàng](https://huggingface.co/datasets/Cainiao-AI/LaDe-D)
 - [Data card LaDe và các bài toán benchmark](https://huggingface.co/datasets/Cainiao-AI/LaDe)

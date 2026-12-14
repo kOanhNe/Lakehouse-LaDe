@@ -1,11 +1,10 @@
-"""Các bước Prefect công bố ETA lúc nhận và ETA còn lại theo Protocol P."""
+"""Các bước Prefect công bố ETA lúc nhận theo Protocol B."""
 from datetime import timedelta
 from math import isfinite
 import os
 from pathlib import Path
 from uuid import uuid4
 
-from eta import paper_protocol
 from eta.dataset import (
     ACCEPT_VARIANTS, FLOW_ACCEPT_VARIANT, OBSERVED_ACCEPT_VARIANTS, QUEUE_HISTORY_VARIANT, TARGET,
     accept_slice_indices, build_protocol_b_samples, flow_evaluation_rows, load_accept_prereg, parse_lade_frame,
@@ -45,7 +44,7 @@ def publish_eta_intervals(spark, samples, orders, seed, run_id, deadline_minutes
         "score_start string, score_end_exclusive string, n long, "
         + ", ".join(f"{name} double" for name in metric_columns)
     )
-    model_dir = Path(os.getenv("ETA_INTERVAL_MODEL_DIR", str(PROJECT_ROOT / "reports" / "eta" / "models")))
+    model_dir = Path(os.getenv("ETA_INTERVAL_MODEL_DIR", str(PROJECT_ROOT / "reports" / "tlcn-runs" / "interval-models")))
     artifact = model_dir / f"{run_id}.json"
     count = serving.write_mysql(spark.createDataFrame(rows, schema), "eta_interval_metrics", run_id=run_id)
     model.save(artifact)
@@ -110,19 +109,3 @@ def build_eta_safe(spark, seeds=None, *, run_id=None, variant=None, interval_dea
         "train_rows": len(train), "calibration_rows": len(calibration), "validation_rows": len(evaluation),
         "validation_mae": metrics[0][4], "seeds": list(seeds), "intervals": intervals,
     }
-
-
-def build_eta_paper(spark, seeds=(42, 43, 44), *, run_id=None):
-    """Protocol P: bài toán ETA của bài báo LaDe (truy vấn tại lúc giao xong, nhãn 0-120 phút)."""
-    raw = spark.read.format("delta").load(config.BRONZE).select(*paper_protocol.INPUT_COLUMNS).toPandas()
-    metrics, stats, scored = paper_protocol.run(raw, seeds)
-    experiment_id = run_id or uuid4().hex
-    metrics.insert(0, "run_id", experiment_id)
-    metrics_frame = spark.createDataFrame(
-        metrics, "run_id string, model string, seed long, metric string, value double",
-    )
-    metrics_frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(config.ETA_PAPER_METRICS)
-    spark.createDataFrame(scored.assign(run_id=experiment_id)).write.format("delta").mode("overwrite") \
-        .option("overwriteSchema", "true").save(config.ETA_PAPER)
-    serving.write_mysql(metrics_frame, "eta_paper_metrics", run_id=run_id)
-    return {"run_id": experiment_id, **stats}

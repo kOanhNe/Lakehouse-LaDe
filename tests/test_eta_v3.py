@@ -6,7 +6,8 @@ import yaml
 
 from eta.dataset import TARGET, build_acceptance_spine, fixed_acceptance_windows, read_lade_csv
 from eta.features import build_observed_accept_features
-from scripts.experiments import run_eta_experiment, run_eta_v3
+from scripts.experiments import run_eta_v3
+from tests import legacy_split as run_eta_experiment
 
 
 def test_acceptance_spine_keeps_queries_when_future_labels_are_hidden(write_lade_csv, tmp_path):

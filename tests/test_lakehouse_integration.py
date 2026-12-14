@@ -42,7 +42,7 @@ def isolated_warehouse(integration_spark, monkeypatch):
     table_names = set()
 
     for name in ("BRONZE", "SILVER", "REJECTED", "DIM", "FACT", "PRED", "RUN_INFO",
-                 "ETA_SAFE", "ETA_SAFE_METRICS", "ETA_PAPER", "ETA_PAPER_METRICS"):
+                 "ETA_SAFE", "ETA_SAFE_METRICS"):
         monkeypatch.setattr(config, name, uri + getattr(config, name).split("/")[-1])
     monkeypatch.setattr(config, "DIMS", {name: uri + path.split("/")[-1] for name, path in config.DIMS.items()})
     monkeypatch.setattr(run_state, "LOCK", f"lakehouse.integration.{prefix}")
@@ -153,7 +153,13 @@ def test_prefect_reruns_after_partial_serving_failure(isolated_warehouse, tmp_pa
         else:
             assert set(tables) == set(TABLES)
         assert tables["agg_overview"].total_orders.iloc[0] == fact.count()
-        assert set(tables["eta_paper_metrics"].run_id) == {result["run_id"]}
+        assert "eta_paper_metrics" not in tables
+        assert "eta_paper" not in result
+        assert tables["agg_daily_balance"].accepted.sum() == fact.count()
+        assert tables["agg_daily_balance"].delivered.sum() == fact.count()
+        assert tables["agg_daily_balance"].closing.min() >= 0
+        assert tables["agg_duration"].total_orders.sum() == fact.count()
+        assert tables["agg_region_summary"].over_threshold.sum() == tables["agg_overview"].over_threshold.iloc[0]
         eta_metrics = tables["eta_safe_metrics"]
         assert set(eta_metrics.run_id) == {result["run_id"]}
         assert set(eta_metrics.variant) == {FLOW_ACCEPT_VARIANT}

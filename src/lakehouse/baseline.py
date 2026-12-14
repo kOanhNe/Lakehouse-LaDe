@@ -1,6 +1,5 @@
 """Huấn luyện và đánh giá baseline Spark LR/GBT trên đơn có nhãn từ Fact."""
 from datetime import datetime
-import os
 
 from pyspark.ml import Pipeline
 from pyspark.ml.feature import OneHotEncoder, StringIndexer, VectorAssembler
@@ -89,6 +88,10 @@ def train_spark_baseline(fact, train_end="2022-10-01", late_threshold_min=None, 
     cached = []
     try:
         spark = fact.sparkSession
+        if late_threshold_min is not None:
+            from math import isfinite
+            if not isfinite(late_threshold_min) or late_threshold_min <= 0:
+                raise ValueError("Ngưỡng theo dõi phải dương và hữu hạn")
         history = spark_baseline_features(spark.read.format("delta").load(config.BRONZE))
         ml = (fact.select("order_id", "courier_id", "region_id", "aoi_type", "order_date",
                           "accept_ts", "delivery_ts", "delivery_minutes")
@@ -159,10 +162,6 @@ def train_spark_baseline(fact, train_end="2022-10-01", late_threshold_min=None, 
                     break
                 rows.append((name, cohort, n, round(mae, 2), round(rmse, 2),
                              round(r2, 4) if r2 is not None else None, run_ts))
-        b_mae, b_rmse = os.getenv("BENCHMARK_MAE"), os.getenv("BENCHMARK_RMSE")
-        if b_mae and b_rmse:
-            rows.append((os.getenv("BENCHMARK_NAME", "Benchmark bài báo gốc"), "theo bài báo",
-                         None, float(b_mae), float(b_rmse), None, run_ts))
         metrics = spark.createDataFrame(
             rows, "model string, cohort string, n long, mae double, rmse double, r2 double, run_ts string")
         serving.write_mysql(metrics, "ml_metrics", run_id=run_id)
