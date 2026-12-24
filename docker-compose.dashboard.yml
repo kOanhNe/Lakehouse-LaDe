@@ -1,0 +1,14 @@
+services:
+  dashboard:
+    image: lade-dashboard-v2:local
+    environment:
+      PYTHONPATH: /project/src
+      ETA_DEMO_DIR: /demo
+      ETA_MODEL_PATH: /models/eta_model.json
+    volumes:
+      - type: bind
+        source: ./reports/tlcn/dashboard-v2/data
+        target: /demo
+        read_only: true
+        bind:
+          create_host_path: false

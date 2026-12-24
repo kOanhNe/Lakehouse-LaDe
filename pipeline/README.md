@@ -1,29 +1,45 @@
-# Vận hành batch TLCN
+# Chạy bản chuyển đổi tại gốc dự án
 
-Chạy trong [môi trường Compose của dự án](../README.md). Các tác vụ trong [flow.py](flow.py) nối tuần tự và dùng chung SparkSession. Lệnh mặc định đọc CSV tại `s3a://lakehouse/delivery_yt.csv` nếu có, sau đó mới tìm bản trong thư mục data. Dùng bucket mới khi nghiệm thu để tránh đọc nhầm nguồn.
+Dùng PowerShell, Docker Desktop ở chế độ Linux và các ảnh đã kiểm trên máy này. Giữ nguyên tệp biến và volume. Với môi trường hoàn toàn mới, chỉ chạy `.venv/Scripts/python.exe scripts/init_v3.py` một lần khi chưa có debug-logs/v3.env. Không tạo lại bí mật cho kho đã có.
 
-~~~powershell
-docker compose exec -T jupyter python -m pipeline.flow
-~~~
+## Mở lại bản đã công bố
 
-| Bước | Đầu ra và kiểm tra |
-|---|---|
-| 1. Bronze | CSV khớp hợp đồng và mỗi mã đơn xuất hiện đúng một lần |
-| 2. Silver | Kiểu dữ liệu, thời lượng, cờ, lý do loại và đối soát hợp hai tập |
-| 3. Courier SCD2 | Phiên bản với khóa duy nhất, đúng một bản hiện tại mỗi shipper |
-| 4. Star Dimensions | Vùng, AOI, ngày và giờ |
-| 5. ETA nhận đơn | Protocol B từ Bronze, dự báo seed đầu và chỉ số từng seed |
-| 6. Gold Fact | Kiểm tra khóa Fact, mô hình Spark và ngưỡng theo dõi |
-| 7. Serving | Tổng hợp, ghi JDBC và đọc lại từng bảng |
+```powershell
+docker compose --env-file debug-logs/v3.env config --services
+docker compose --env-file debug-logs/v3.env up -d minio
+docker compose --env-file debug-logs/v3.env up -d --no-deps dashboard
+docker compose --env-file debug-logs/v3.env ps
+```
 
-Ngày cắt mặc định là 01/10/2022. `--train-end YYYY-MM-DD` thay mốc cắt của Spark. `--late-threshold` đặt ngưỡng theo phút thay cho P90 xấp xỉ. Giữ mặc định khi so với báo cáo. `--serve` mở tiến trình chạy theo lịch, chỉ dùng khi cần. Không khởi động lịch trong buổi demo.
+Mở http://127.0.0.1:8501. Kiểm tra mã COMPLETED ở đầu trang với manifest đã giao. Nếu thiếu dữ liệu, kiểm tra nhật ký dịch vụ và quyền đọc. Không mở phiên mới nhất của từng bảng để thay thế.
 
-## Khi một lượt bị gián đoạn
+## Khởi tạo mới trên máy đã có đủ đầu vào
 
-[run_state.py](run_state.py) giữ khóa MySQL trên kết nối riêng và ghi mã Prefect, mã công bố, trạng thái, bước cuối và thời gian. Nếu kết nối mất khóa khi trạng thái còn RUNNING, dashboard coi lượt đó là gián đoạn. Lượt kế tiếp đánh dấu INTERRUPTED và tạo mã mới.
+Tệp CSV gốc, config, reports/tlcn-runs/p50, reports/tlcn/dashboard-v2/data, hai tệp đối chứng reference.json và historical.json cùng revision.json trong reports/tlcn/migration-minio-deltars/V3-20261221 là đầu vào bắt buộc. Hai tệp đối chứng dùng để kiểm kết quả và hiển thị lịch sử, không có kết nối tới cơ sở dữ liệu cũ. Không khởi chạy notebook huấn luyện. Cần 5 JAR trong debug-logs/v3-jars theo jars.csv. Không trỏ vào volume nghiệm thu.
 
-Chỉ đọc kết quả khi lượt mới nhất COMPLETED và mọi bảng yêu cầu có cùng mã. MySQL ghi đè từng bảng, không có giao dịch chung cho toàn bộ lượt. Nếu một bước lỗi, xem log của đúng flow, kiểm tra dịch vụ và chạy lại cả batch. Không xóa volume. [Đối soát lần chạy lại](../scripts/checks/verify_batch.py) đọc phiên bản Delta cũ và mới, so đa tập sau khi bỏ các trường định danh lượt chạy, rồi so checksum từng bảng MySQL.
+```powershell
+docker build -f docker/v3.Dockerfile --build-arg BASE=lade-tlcn-1213-jupyter:latest -t lade-v3-batch docker
+docker build -f docker/v3.Dockerfile --build-arg BASE=lade-dashboard-v2:local -t lade-v3-ui docker
+docker build -f docker/ui-v3.Dockerfile -t lade-v3-readonly docker
+docker compose --env-file debug-logs/v3.env up -d init
+docker compose --env-file debug-logs/v3.env wait init
+docker compose --env-file debug-logs/v3.env run --rm --no-deps batch
+docker compose --env-file debug-logs/v3.env up -d --no-deps dashboard
+```
 
-## Phát lại lịch sử
+Chỉ chạy batch nếu chủ động muốn tạo phiên mới. Mỗi lần chạy tạo prefix mới, giữ bản cũ. Trước khi chạy sau thay đổi mã, tạo lại revision.json từ git rev-parse HEAD và SHA-256 của git diff HEAD theo local.py. Hash mã thực thi trong manifest tính riêng cả tệp chưa theo dõi. Kiểm ID ảnh nền trong BASELINE_AND_INVENTORY.md vì tag cục bộ có thể đổi.
 
-[Replay](../docs/incremental_etl.md) là minh họa riêng. Chương trình dùng thư mục checkpoint độc lập và không thay đổi bảng batch.
+## Kiểm tra và khôi phục
+
+```powershell
+docker compose --env-file debug-logs/v3.env run --rm --no-deps --entrypoint python batch -m pytest -p no:cacheprovider -q tests/test_minio_contract.py
+docker compose --env-file debug-logs/v3.env run --rm --no-deps --entrypoint python batch /audit/reference_check.py
+```
+
+Dùng notebooks/V3_readonly.ipynb trong kernel sạch với môi trường đọc. Không chạy lại mã ghi của GD3. File TEST_MATRIX.csv và các log chỉ rõ phạm vi đã chạy. Lỗi trước khi đổi con trỏ giữ nguyên bản trước. Lỗi sau khi ghi cần đọc lại con trỏ và kiểm SHA-256 trước khi thử lại. Khóa tự nhả khi tiến trình kết thúc. Không xóa tệp để mở khóa. Khi cần quay lại bản tốt đã có trong đúng bucket, thay hai biến PowerShell bằng ID và SHA-256 manifest tin cậy, rồi chạy lệnh sau.
+
+```powershell
+docker compose --env-file debug-logs/v3.env run --rm --no-deps --entrypoint python batch -m scripts.checks.rollback_snapshot $runId $manifestSha
+```
+
+Nếu không có bản đúng, ngừng giao diện bằng `docker compose --env-file debug-logs/v3.env stop dashboard`. Không bật lại dịch vụ quan hệ, không xóa volume, không dùng VACUUM. Tệp docker-compose.v3.yml thuộc dự án thử riêng, chỉ dùng cho các kịch bản lỗi. Không chạy fault injection trên triển khai local.

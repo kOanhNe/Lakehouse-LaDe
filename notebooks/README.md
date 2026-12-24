@@ -1,3 +1,9 @@
+# Demo V3
+
+Mở V3_readonly.ipynb với thông tin đọc MinIO. Notebook dùng chung reader với quy trình đối chiếu và Streamlit. Không có bước huấn luyện hoặc công bố. Hướng dẫn trong pipeline/README.md.
+
+## Bản lưu lịch sử GD3, không thực thi khi triển khai V3
+
 # Thực hành từ nguồn đến dữ liệu phục vụ
 
 Dùng Jupyter của Compose. Từ thư mục dự án, chạy `docker compose exec jupyter jupyter server list` để lấy URL dành cho máy của bạn. Mỗi notebook dùng kernel riêng, chạy các ô từ trên xuống.
@@ -20,3 +26,7 @@ docker compose exec -T jupyter python -m scripts.checks.run_notebooks --output r
 ~~~
 
 Chọn thư mục đầu ra mới. Chương trình ghi bản đã thực thi riêng và dừng tại lỗi đầu tiên. Sau khi xử lý, dùng `--start 4` để chạy từ 04 nếu những notebook trước đã thành công. Không đưa URL đăng nhập, tệp mô hình hoặc bản đã thực thi lên Git.
+
+### Tham chiếu theo bản Kiến trúc
+
+Notebook 06 kiểm tra Bảng 4.8. Đơn 1213589 trong phần phát lại thuộc **Bảng 4.10**. Đọc theo số này nếu notebook cũ ghi 4.9. [Bảng 4.9](../docs/TLCN_ARCHITECTURE.md) là thí nghiệm 4/6/21 chạy riêng. Bảng 4.11 tổng hợp kết quả. Bản kèm hồ sơ chỉnh lý ở `reports/tlcn/chinh-ly-20261218/notebooks/` giữ nguyên các ô mã. Khi chạy, dùng môi trường và thư mục làm việc của notebook gốc.

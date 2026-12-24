@@ -1,8 +1,8 @@
 # Đồng bộ báo cáo TLCN sau khi tách nhánh
 
-Tài liệu đối chiếu với `TLCN_LaDe_Cong_nghe.docx`. Giữ bản Word gốc và bằng chứng [v3.1.0](https://github.com/kOanhNe/Lakehouse-LaDe/tree/v3.1.0) để truy vết. Bản đầy đủ được lưu tại [kltn](https://github.com/kOanhNe/Lakehouse-LaDe/tree/kltn). Những số liệu của đợt TLCN phải đi cùng mã lượt chạy mới.
+Tài liệu đối chiếu với `TLCN_LaDe_Kien_truc.docx`. Giữ bản Word gốc và bằng chứng [v3.1.0](https://github.com/kOanhNe/Lakehouse-LaDe/tree/v3.1.0) để truy vết. Bản đầy đủ được lưu tại [kltn](https://github.com/kOanhNe/Lakehouse-LaDe/tree/kltn). Những số liệu của đợt TLCN phải đi cùng mã lượt chạy mới.
 
-## Những chỗ cần sửa
+## Đối chiếu theo bản Kiến trúc
 
 | Vị trí | Nội dung cập nhật và lý do |
 |---|---|
@@ -12,13 +12,14 @@ Tài liệu đối chiếu với `TLCN_LaDe_Cong_nghe.docx`. Giữ bản Word g�
 | Hình 3.5, Bảng 3.8–3.10 | Một Fact, năm chiều, sáu khóa. SCD2 suy ra từ các đơn Silver theo ngày nhận, hòa chọn mã nhỏ. Hình minh họa theo shipper 1426 chỉ là trích đoạn lịch sử. |
 | Mục 3.6 và **Hình 3.6** | Thay sơ đồ tám bước bằng bảy bước ở dưới. Bỏ tác vụ Protocol P. Ghi rõ các bước 5, 6 cũng ghi chỉ số sang MySQL. |
 | Bảng 3.13, mục 3.7 | Bổ sung `agg_daily_balance`, `agg_duration`, `agg_region_hourly`, `agg_sensitivity` và `agg_scd2`. Dùng số đếm nguyên `over_threshold`. |
-| Hình 4.1, **Hình 4.2**, Hình 4.3–4.4 | Chụp Compose, Prefect, MinIO của dự án TLCN. Ghi UUID Prefect và mã MySQL cùng lần chạy. Chọn flow batch toàn bộ Yên Đài, tránh lấy flow có dữ liệu kiểm thử hoặc flow replay. |
+| Hình 4.1, **Hình 4.2**, Hình 4.3–4.4 | Dùng sáu dòng đầu health-final.txt và ảnh Prefect, MinIO của dự án TLCN. Ghi UUID Prefect và mã MySQL cùng lần chạy. Chọn flow batch toàn bộ Yên Đài, tránh lấy flow có dữ liệu kiểm thử hoặc flow replay. |
 | Bảng 4.1–4.4 | Dùng số dòng và khóa phân biệt khi đọc Delta, sáu phép so khóa và báo cáo pytest mới. Kiểm thử lỗi giữa bước Serving dùng bảng tạm riêng. |
 | Bảng 4.5–4.7 | Giữ ngày 13/09 và hai khung giờ 06, 10 tại vùng 111, 115. Nêu cả tử và mẫu. Vùng 146 chiếm 1.826/2.650 đơn trên 24 giờ, tách nhóm này thay đổi mạnh trung vị của vùng. |
-| Hình 4.6–4.9 | Chụp lại các thẻ Tổng quan, Vùng giao, Giờ nhận, Trên 24 giờ và Shipper. Bỏ phép suy ngược số đơn từ tỷ lệ đã làm tròn. Ví dụ, khung 10 giờ có đúng 6.406 đơn vượt, trước đây giao diện ước tính 6.404. |
+| Hình 4.6–4.9 | Dùng Tổng quan, Vùng giao, Giờ nhận và Shipper. Thẻ Trên 24 giờ lưu riêng. Bỏ phép suy ngược số đơn từ tỷ lệ đã làm tròn. Ví dụ, khung 10 giờ có đúng 6.406 đơn vượt, trước đây giao diện ước tính 6.404. |
 | **Hình 4.10** | Dùng thẻ ETA minh họa. Protocol B giới hạn tối đa 12 đơn dương mỗi shipper mỗi ngày. Ghi MAE trung bình ba seed trên 7.610 nhãn mỗi seed. Giải thích thiên lệch chọn mẫu. |
 | **Bảng 4.8** | Ghi nguồn ngoại tuyến CSV, không lấy dòng Spark LR trong `ml_metrics`. Kiểm tra cùng 12.504 nhãn sau dự báo 12.519 ứng viên. Nêu 15 lượt không chấm. |
-| Bảng 4.9, mục 4.7 và Chương 5 | Phân biệt mốc quan sát loại trừ, trạng thái đã giao và nhãn dương. Giữ giới hạn thiếu giờ hẹn, lịch ca và nguồn dữ liệu độc lập. Đưa tích hợp 21 biến trên Spark sang hướng KLTN. |
+| Bảng 4.9 và C.2 | [Ablation 4/6/21, seed 42](TLCN_ARCHITECTURE.md). Đối chiếu từng mã và nhãn, giữ giới hạn về quá khớp. |
+| Bảng 4.10, 4.11, mục 4.7 và Chương 5 | Phân biệt mốc quan sát loại trừ, trạng thái đã giao và nhãn dương. Giữ giới hạn thiếu giờ hẹn, lịch ca và nguồn dữ liệu độc lập. Đưa tích hợp 21 biến trên Spark sang hướng KLTN. |
 | Phụ lục A và tài liệu tham khảo | Bỏ đường dẫn cũ đến Protocol P, Operations và benchmark mở rộng. Dẫn đúng commit TLCN ở các mục dùng mã và kết quả mới. Giữ tham chiếu cũ khi mô tả phiên bản lịch sử. |
 
 ~~~mermaid
@@ -53,7 +54,7 @@ Tập fit có 133.147 đơn, chọn điểm dừng trên 8.802 đơn và hiệu 
 
 ## Phụ lục D · Tách hai đợt nghiệm thu
 
-Lượt cũ dùng tag v3.1.0, tám tác vụ, mã Prefect `99ec1e08-38b5-4058-b0d9-86cd7a193616` và mã batch `1877e5a31c444c21b73d285dff7e8ca6` theo Bảng D.2 của Word. Hình 4.2 cũ còn dẫn một lượt khác. Không chuyển các mã, kết quả 70/11 hay nhật ký 04, 06, 07 sang đợt TLCN.
+Lượt cũ dùng tag v3.1.0, tám tác vụ, mã Prefect `99ec1e08-38b5-4058-b0d9-86cd7a193616` và mã batch `1877e5a31c444c21b73d285dff7e8ca6` theo Bảng D.2 của Word gốc. Hình 4.2 cũ còn dẫn một lượt khác. Không chuyển các mã, kết quả 70/11 hay nhật ký 04, 06, 07 sang đợt TLCN.
 
 Đợt TLCN dùng thư mục cục bộ `reports/tlcn-runs/`. Không đưa model, dữ liệu từng đơn, mật khẩu hay log thô lên GitHub. Dùng [hồ sơ TLCN](TLCN_ACCEPTANCE.md) để điền SHA, phiên bản công nghệ, kiểm thử, notebook và mã lượt chạy. Mỗi lần tái lập có mã riêng.
 
@@ -63,13 +64,13 @@ Lượt cũ dùng tag v3.1.0, tám tác vụ, mã Prefect `99ec1e08-38b5-4058-b0
 
 ## Chọn ảnh cho cùng một lượt chạy
 
-Trong thư mục bằng chứng cục bộ `reports/tlcn-runs/evidence/`, bộ ảnh `ui-final/` ứng với phiên bản Delta 2. Dùng các tệp dưới đây cho cùng một bộ hình. Để trình diễn phiên bản 3 đang có trên máy sau khi khởi động lại, dùng `services-restart/` cho Prefect và MinIO, `ui-restart/` cho Streamlit. Ghi lại UUID mới nếu chạy lại batch.
+Trong thư mục bằng chứng cục bộ `reports/tlcn-runs/evidence/`, bộ ảnh `ui-final/` ứng với phiên bản Delta 2. Dùng các tệp dưới đây cho cùng một bộ hình. Để trình diễn phiên bản 3 đã lưu sau khi khởi động lại, dùng `services-restart/` cho Prefect và MinIO, `ui-restart/` cho Streamlit. Ghi lại UUID mới nếu chạy lại batch.
 
 | Vị trí | Tệp hoặc thao tác |
 |---|---|
 | Hình 3.1–3.3, 4.5 | Bốn tệp theo số hình trong `charts/`, dựng từ CSV |
-| Hình 3.6 | Vẽ lại theo sơ đồ bảy bước ở trên |
-| Hình 4.1 | Chụp kết quả `docker compose ps -a` của dự án TLCN. Tệp `health-final.txt` lưu trạng thái dịch vụ dưới dạng văn bản |
+| Hình 3.6 | Sơ đồ bảy bước trong Word và [bản Mermaid](TLCN_ARCHITECTURE.md) |
+| Hình 4.1 | Trích sáu dòng đầu `health-final.txt`. Ghi rõ đây là nhật ký dịch vụ |
 | Hình 4.2 | `ui-final/prefect.png` cùng mã trong `ui-final/prefect.json` |
 | Hình 4.3 và 4.4 | `ui-final/minio-warehouse.png` và `ui-final/minio-bronze.png` |
 | Hình 4.6 và 4.7 | `ui-final/streamlit-0.png` và `ui-final/streamlit-1.png` |

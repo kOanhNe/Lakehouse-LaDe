@@ -8,8 +8,7 @@ from pyspark.sql.window import Window
 PACKAGES = (
     "org.apache.hadoop:hadoop-aws:3.3.4,"
     "com.amazonaws:aws-java-sdk-bundle:1.12.262,"
-    "io.delta:delta-spark_2.12:3.3.2,"
-    "com.mysql:mysql-connector-j:8.0.33"
+    "io.delta:delta-spark_2.12:3.3.2"
 )
 
 

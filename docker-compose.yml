@@ -1,160 +1,91 @@
-name: lade-tlcn
+name: lade-v3-local
+x-store: &store
+  MINIO_ENDPOINT: http://minio:9000
+  AWS_DEFAULT_REGION: us-east-1
+  AWS_EC2_METADATA_DISABLED: "true"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  TOKIO_WORKER_THREADS: "2"
+  RAYON_NUM_THREADS: "2"
+  AWS_ALLOW_HTTP: "true"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONPATH: /work:/work/src:/work/dashboard
 services:
-  mysql:
-    image: mysql:8.4
-    command: --performance-schema=OFF --innodb-buffer-pool-size=64M --max-connections=50
-    environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
-      MYSQL_DATABASE: delivery_source
-      MYSQL_USER: ${MYSQL_USER:-delivery}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
-    ports:
-      - "127.0.0.1:3306:3306"
-    volumes:
-      - mysql_data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-    networks: [lakehouse-net]
-
   minio:
     image: scnd/minio-mirror:RELEASE.2025-09-07T16-13-09Z
-    ports:
-      - "127.0.0.1:19000:9000"
-      - "127.0.0.1:19001:9001"
+    command: server /data
     environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY in .env}
-    command: server /data --console-address ":9001"
-    volumes:
-      - minio_data:/data
+      MINIO_ROOT_USER: ${STORE_USER:?}
+      MINIO_ROOT_PASSWORD: ${STORE_PASSWORD:?}
+    volumes: [objects:/data]
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 5s
-      timeout: 3s
+      test: ["CMD","curl","-f","http://localhost:9000/minio/health/live"]
+      interval: 3s
       retries: 30
-    networks: [lakehouse-net]
-
-  minio-init:
+  init:
     image: scnd/mc-mirror:RELEASE.2025-02-04T04-57-50Z
     depends_on:
-      minio:
-        condition: service_healthy
-    entrypoint: ["/bin/sh", "-c"]
+      minio: {condition: service_healthy}
+    environment:
+      ADMIN: ${STORE_USER}
+      PASSWORD: ${STORE_PASSWORD}
+      VIEWER: ${VIEW_USER:?}
+      VIEW_SECRET: ${VIEW_PASSWORD:?}
+    volumes: ["./docker/viewer.json:/viewer.json:ro"]
+    entrypoint: ["/bin/sh","-ec"]
     command:
-      - 'mc alias set local http://minio:9000 "$${MINIO_ACCESS_KEY}" "$${MINIO_SECRET_KEY}" && mc mb --ignore-existing local/lakehouse'
-    environment:
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY in .env}
-    networks: [lakehouse-net]
-
-  jupyter:
-    build:
-      context: .
-      dockerfile: docker/jupyter.Dockerfile
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8888/login')"]
-      interval: 12s
-      timeout: 5s
-      retries: 15
-    working_dir: /home/jovyan/work
-    ports:
-      - "127.0.0.1:8888:8888"
-      - "127.0.0.1:4040:4040"
-    volumes:
-      - ./notebooks:/home/jovyan/work/notebooks
-      - ./README.md:/home/jovyan/work/README.md:ro
-      - ./docs:/home/jovyan/work/docs:ro
-      - ./pipeline:/home/jovyan/work/pipeline:ro
-      - ./scripts:/home/jovyan/work/scripts:ro
-      - ./src:/home/jovyan/work/src:ro
-      - ./config:/home/jovyan/work/config:ro
-      - ./tests:/home/jovyan/work/tests:ro
-      - ./pytest.ini:/home/jovyan/work/pytest.ini:ro
-      - ./dashboard:/home/jovyan/work/dashboard:ro
-      - ./data:/home/jovyan/work/data:ro
-      - ./reports/tlcn-runs:/home/jovyan/work/reports/tlcn-runs
-      - ./docker:/home/jovyan/work/docker:ro
-    environment:
-      OPENBLAS_NUM_THREADS: "1"
-      OMP_NUM_THREADS: "1"
-      JUPYTER_ENABLE_LAB: "yes"
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY in .env}
-      MYSQL_USER: ${MYSQL_USER:-delivery}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
-      PREFECT_API_URL: http://prefect:4200/api
-      SPARK_IVY_DIR: /tmp/lakehouse-ivy
-      PYSPARK_SUBMIT_ARGS: >-
-        --master local[2]
-        --driver-memory 1500m
-        --conf spark.sql.execution.arrow.pyspark.enabled=true
-        --conf spark.sql.shuffle.partitions=8
-        --conf spark.jars.ivy=/tmp/lakehouse-ivy
-        --packages org.apache.hadoop:hadoop-aws:3.3.4,com.amazonaws:aws-java-sdk-bundle:1.12.262,io.delta:delta-spark_2.12:3.3.2,com.mysql:mysql-connector-j:8.0.33
-        pyspark-shell
+      - |
+        mc alias set local http://minio:9000 "$$ADMIN" "$$PASSWORD" >/dev/null
+        mc mb --ignore-existing local/lade
+        mc admin user info local "$$VIEWER" >/dev/null 2>&1 || mc admin user add local "$$VIEWER" "$$VIEW_SECRET" >/dev/null
+        mc admin policy create local dashboard-read /viewer.json >/dev/null
+        mc admin policy attach local dashboard-read --user "$$VIEWER" >/dev/null
+  batch:
+    profiles: [compute]
+    image: lade-v3-batch
+    healthcheck: {disable: true}
     depends_on:
-      minio:
-        condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
-      mysql:
-        condition: service_healthy
-      prefect:
-        condition: service_healthy
-    networks: [lakehouse-net]
-
-  prefect:
-    build:
-      context: .
-      dockerfile: docker/jupyter.Dockerfile
-    command: prefect server start --host 0.0.0.0 --port 4200
+      init: {condition: service_completed_successfully}
+    working_dir: /work
+    entrypoint: ["python","-m","pipeline.publish"]
     environment:
+      <<: *store
+      PYTHONPATH: /work:/work/src:/work/dashboard:/usr/local/spark/python:/usr/local/spark/python/lib/py4j-0.10.9.7-src.zip
+      MINIO_ACCESS_KEY: ${STORE_USER}
+      MINIO_SECRET_KEY: ${STORE_PASSWORD}
+      SPARK_SHUFFLE_PARTITIONS: "4"
+      PREFECT_SERVER_EPHEMERAL_STARTUP_TIMEOUT_SECONDS: "180"
       PREFECT_SERVER_ANALYTICS_ENABLED: "false"
-      PREFECT_UI_API_URL: http://127.0.0.1:4200/api
+      PYSPARK_SUBMIT_ARGS: --master local[2] --driver-memory 1900m --conf spark.driver.extraClassPath=/jars/* --conf spark.sql.shuffle.partitions=4 --conf spark.ui.enabled=false --conf spark.sql.execution.arrow.pyspark.enabled=true pyspark-shell
     volumes:
-      - prefect_data:/home/jovyan/.prefect
-    ports:
-      - "127.0.0.1:4200:4200"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4200/api/health')"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 30s
-    networks: [lakehouse-net]
-
+      - ./src:/work/src:ro
+      - ./config:/work/config:ro
+      - ./pipeline:/work/pipeline:ro
+      - ./dashboard:/work/dashboard:ro
+      - ./scripts:/work/scripts:ro
+      - ./tests:/work/tests:ro
+      - ./debug-logs/v3-jars:/jars:ro
+      - ./data/delivery_yt.csv:/input/delivery_yt.csv:ro
+      - ./reports/tlcn-runs/p50:/input/p50:ro
+      - ./reports/tlcn/dashboard-v2/data:/input/verified:ro
+      - ./reports/tlcn/migration-minio-deltars/V3-20261221:/audit
+      - lock:/home/jovyan/work/lock
   dashboard:
-    build:
-      context: ./dashboard
-      dockerfile: ../docker/dashboard.Dockerfile
-    environment:
-      MYSQL_HOST: mysql
-      MYSQL_USER: ${MYSQL_USER:-delivery}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
-      MYSQL_DB: delivery_source
-    volumes:
-      - ./dashboard:/app:ro
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health')"]
-      interval: 12s
-      timeout: 5s
-      retries: 15
-    ports:
-      - "127.0.0.1:8501:8501"
+    image: lade-v3-readonly
     depends_on:
-      mysql:
-        condition: service_healthy
-    networks: [lakehouse-net]
-
+      init: {condition: service_completed_successfully}
+    working_dir: /work/dashboard
+    command: ["streamlit","run","v3.py","--server.address=0.0.0.0","--browser.gatherUsageStats=false"]
+    environment:
+      <<: *store
+      MINIO_ACCESS_KEY: ${VIEW_USER}
+      MINIO_SECRET_KEY: ${VIEW_PASSWORD}
+    ports: ["127.0.0.1:${UI_PORT:-8501}:8501"]
+    volumes:
+      - ./dashboard:/work/dashboard:ro
+      - ./src/eta:/work/src/eta:ro
+      - ./src/lakehouse:/work/src/lakehouse:ro
+      - ./config:/work/config:ro
 volumes:
-  minio_data:
-  mysql_data:
-  prefect_data:
-
-networks:
-  lakehouse-net:
-    driver: bridge
+  objects:
+  lock:

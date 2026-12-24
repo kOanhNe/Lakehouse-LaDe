@@ -38,3 +38,7 @@ Hai mô hình dùng cùng 21 cột và trung vị điền khuyết học từ t�
 - Đơn 0 phút kết thúc trạng thái chờ sau khi đã thấy sự kiện giao trong thử nghiệm P50. Đơn đó không tham gia trung bình thời lượng. Protocol B giữ quy tắc lịch sử cũ và chọn bằng băm xác định trên tập dương.
 - [Các phép thử](../../tests/test_eta_v3.py) che nhãn tương lai và kiểm tra cửa sổ. [Kiểm tra bổ sung](../../tests/test_tlcn.py) bắt mã bị mất số 0 đầu, mã trùng, lệch timestamp, nhãn hoặc dự báo.
 - Protocol P của nhánh KLTN đặt câu hỏi về thời gian còn lại sau một lượt giao. P50 ở đây là phân vị trung vị tại lúc nhận. Tập phát triển Yên Đài đã được dùng khi thiết kế, chưa có đánh giá độc lập trên dữ liệu mới.
+
+## Đối chiếu TLCN theo bản Kiến trúc
+
+Xem [đường dữ liệu, quy tắc hàng chờ và phép che](../TLCN_ARCHITECTURE.md). P50 đọc CSV riêng. 7.610 mã chấm B nằm trong 12.504 mã P50 nhưng khác giá trị hàng chờ ở 5.613 mã. Trong bốn summary.json của ml-1213, p50 và hai lần chạy trong ZIP, chỉ hai số thực trong interval khác ở phần thập phân cuối. Không dùng SHA-256 của một nhóm để xác nhận nhóm kia. Xem `reports/tlcn/chinh-ly-20261218/checksum.json`.

@@ -1,0 +1,90 @@
+name: lade-v3-test
+x-store: &store
+  MINIO_ENDPOINT: http://minio:9000
+  AWS_DEFAULT_REGION: us-east-1
+  AWS_EC2_METADATA_DISABLED: "true"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  TOKIO_WORKER_THREADS: "2"
+  RAYON_NUM_THREADS: "2"
+  AWS_ALLOW_HTTP: "true"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONPATH: /work:/work/src:/work/dashboard
+services:
+  minio:
+    image: scnd/minio-mirror:RELEASE.2025-09-07T16-13-09Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${STORE_USER:?}
+      MINIO_ROOT_PASSWORD: ${STORE_PASSWORD:?}
+    volumes: [objects:/data]
+    healthcheck:
+      test: ["CMD","curl","-f","http://localhost:9000/minio/health/live"]
+      interval: 3s
+      retries: 30
+  init:
+    image: scnd/mc-mirror:RELEASE.2025-02-04T04-57-50Z
+    depends_on:
+      minio: {condition: service_healthy}
+    environment:
+      ADMIN: ${STORE_USER}
+      PASSWORD: ${STORE_PASSWORD}
+      VIEWER: ${VIEW_USER:?}
+      VIEW_SECRET: ${VIEW_PASSWORD:?}
+    volumes: ["./docker/viewer.json:/viewer.json:ro"]
+    entrypoint: ["/bin/sh","-ec"]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$$ADMIN" "$$PASSWORD" >/dev/null
+        mc mb --ignore-existing local/lade
+        mc admin user info local "$$VIEWER" >/dev/null 2>&1 || mc admin user add local "$$VIEWER" "$$VIEW_SECRET" >/dev/null
+        mc admin policy create local dashboard-read /viewer.json >/dev/null
+        mc admin policy attach local dashboard-read --user "$$VIEWER" >/dev/null
+  batch:
+    image: lade-v3-batch
+    healthcheck: {disable: true}
+    depends_on:
+      init: {condition: service_completed_successfully}
+    working_dir: /work
+    entrypoint: ["python","-m","pipeline.publish"]
+    environment:
+      <<: *store
+      PYTHONPATH: /work:/work/src:/work/dashboard:/usr/local/spark/python:/usr/local/spark/python/lib/py4j-0.10.9.7-src.zip
+      MINIO_ACCESS_KEY: ${STORE_USER}
+      MINIO_SECRET_KEY: ${STORE_PASSWORD}
+      SPARK_SHUFFLE_PARTITIONS: "4"
+      PREFECT_SERVER_EPHEMERAL_STARTUP_TIMEOUT_SECONDS: "180"
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+      PYSPARK_SUBMIT_ARGS: --master local[2] --driver-memory 1900m --conf spark.driver.extraClassPath=/jars/* --conf spark.sql.shuffle.partitions=4 --conf spark.ui.enabled=false --conf spark.sql.execution.arrow.pyspark.enabled=true pyspark-shell
+    volumes:
+      - ./src:/work/src:ro
+      - ./config:/work/config:ro
+      - ./pipeline:/work/pipeline:ro
+      - ./dashboard:/work/dashboard:ro
+      - ./scripts:/work/scripts:ro
+      - ./tests:/work/tests:ro
+      - ./debug-logs/v3-jars:/jars:ro
+      - ./data/delivery_yt.csv:/input/delivery_yt.csv:ro
+      - ./reports/tlcn-runs/p50:/input/p50:ro
+      - ./reports/tlcn/dashboard-v2/data:/input/verified:ro
+      - ./reports/tlcn/migration-minio-deltars/V3-20261221:/audit
+      - lock:/home/jovyan/work/lock
+  dashboard:
+    image: lade-v3-readonly
+    depends_on:
+      init: {condition: service_completed_successfully}
+    working_dir: /work/dashboard
+    command: ["streamlit","run","v3.py","--server.address=0.0.0.0","--browser.gatherUsageStats=false"]
+    environment:
+      <<: *store
+      MINIO_ACCESS_KEY: ${VIEW_USER}
+      MINIO_SECRET_KEY: ${VIEW_PASSWORD}
+    ports: ["127.0.0.1:${UI_PORT:-18501}:8501"]
+    volumes:
+      - ./dashboard:/work/dashboard:ro
+      - ./src/eta:/work/src/eta:ro
+      - ./src/lakehouse:/work/src/lakehouse:ro
+      - ./config:/work/config:ro
+volumes:
+  objects:
+  lock:
