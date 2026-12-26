@@ -35,7 +35,7 @@ def spark_run(path, stage, spark):
     silver = stage("clean", lambda: parsed.filter("delivery_ts > accept_ts").selectExpr(
         "CAST(order_id AS BIGINT) order_id", "CAST(region_id AS BIGINT) region_id",
         "CAST(courier_id AS BIGINT) courier_id", "accept_ts", "delivery_ts",
-        "(CAST(delivery_ts AS BIGINT) - CAST(accept_ts AS BIGINT))/60.0 delivery_minutes",
+        "(CAST(delivery_ts AS BIGINT) - CAST(accept_ts AS BIGINT))/CAST(60 AS DOUBLE) delivery_minutes",
         "to_date(accept_ts) order_date"))
     history = stage("scd2", lambda: courier_history(silver).select(
         "courier_id", "region_id", "effective_date", "end_date"))
