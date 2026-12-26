@@ -10,3 +10,4 @@ RUN python -m pip install --no-cache-dir -r /tmp/requirements.lock && python -m 
 WORKDIR /work
 COPY requirements-prefect.lock /tmp/
 RUN pip install --no-cache-dir -r /tmp/requirements-prefect.lock && pip check && python -c "import prefect.server.api.server"
+RUN pip install --no-cache-dir importlib-metadata==8.7.1 zipp==3.23.0 && pip check && prefect version
