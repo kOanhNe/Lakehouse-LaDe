@@ -1,20 +1,15 @@
-# Trình bày TLCN
+# Kịch bản demo 7 phút
 
-## Chuẩn bị
+Chuẩn bị trước buổi trình bày theo [README](../README.md). Nếu cần cho xem flow, bật Prefect và chạy batch có PREFECT_API_URL từ trước. Mở trang dashboard để kiểm tra run_id đã hoàn tất. Giữ file manifest, bảng metric, ảnh chụp và kết quả đối chứng của cùng lượt. Tắt chia sẻ màn hình khi lấy token hoặc đăng nhập.
 
-Mở [hướng dẫn chạy](../README.md), hoàn tất batch và kiểm tra trạng thái trước khi trình bày. Chỉ cần mở lại kết quả trong buổi bảo vệ. Chuẩn bị notebook 06 và kết quả [replay](incremental_etl.md) trước để tránh phải huấn luyện lại khi demo.
+| Phút | Thao tác | Điểm cần nói |
+|---|---|---|
+| 0–1 | Tổng quan → cân đối đơn theo ngày | Đơn giao hôm nay có thể là đơn nhận hôm qua. Hai khóa ngày giúp kiểm số dư trực tiếp |
+| 1–2 | Phân tích → vùng giao, giờ nhận, nhóm trên 24 giờ | So đồng thời số lượng và tỷ lệ. 485 phút là ngưỡng rà soát. Dùng đơn dài để giải thích độ nhạy |
+| 2–3 | Chất lượng → đọc run_id, số dòng và kiểm tra. Mở MinIO đã đăng nhập → bucket yantai-tlcn → _manifest/latest.json | Từ con trỏ đến runs/<id>.json, dùng attempt_id để tìm snapshots. Kiểm Bronze, Silver, Rejected, Fact, UUID và version |
+| 3–4 | Truy vết → nhập mã hoặc chọn vùng và ngày. Chuyển sang notebook 02 | Chỉ ra dữ liệu nguồn, mã đơn, vùng giao và phiên bản vùng suy ra. Đối chiếu Fact tạo nên một nhóm Gold. Một bảng tổng hợp không giữ danh sách từng đơn |
+| 4–5 | Mở Prefect, nếu đã bật từ đầu. Đối chiếu ID trong mục Chất lượng | Phân biệt ghi thử, kiểm tra và đổi latest. Trình bày kết quả thử lỗi đã lưu, không gây lỗi trên kho demo |
+| 5–6 | Mô hình → xem số nhãn, MAE, RMSE, ACC và chi phí. Mở cửa sổ thời gian | Ba thuật toán trên cùng 21 biến, median là mốc thống kê. Chọn theo validation. F3 đã dùng trong phát triển |
+| 6–7 | Dự đoán → giữ mã ứng viên mặc định → Chạy dự đoán → Hiện thời lượng thực | So lại với giá trị đã lưu, xem khoảng nếu chọn phân vị. Mở rộng phân tích sai số. Chưa có bằng chứng để hứa giờ giao chính xác |
 
-## Trình tự kiểm chứng
-
-1. **Prefect và MinIO.** Mở lượt batch đã hoàn tất với bảy tác vụ. Chỉ ra Bronze, Silver, Rejected và Fact trong warehouse. Đọc số dòng từ Delta trong notebook 01–04. Đếm tệp Parquet sẽ tính lẫn tệp cũ sau khi ghi đè.
-2. **Tổng quan.** Chọn 13/09/2022. Có 12 đơn từ hôm trước, 971 lượt nhận và 965 lượt giao. Cuối ngày còn 18 đơn. Mở notebook 05 để kiểm tra cùng chỉ số theo ngày giao.
-3. **Vùng giao.** Vùng 111 dẫn về số vượt ngưỡng, vùng 146 dẫn về tỷ lệ. Xem cả mẫu số và biểu đồ theo tuần. Dùng vùng của từng đơn khi đối chiếu.
-4. **Trên 24 giờ.** Vùng 146 có 1.826 đơn kéo dài trên 24 giờ. Trong đó, 1.579 đơn nhận từ 08 giờ đến trước 11 giờ và ghi nhận giao từ 20 giờ đến trước 23 giờ hôm sau. Nêu dữ liệu còn thiếu để kiểm tra giả thuyết cập nhật theo đợt.
-5. **Giờ nhận.** Đối chiếu hàng 6 và 10 giờ của vùng 111, rồi vùng 115. Tại vùng 115, 136/349 đơn nhận lúc 6 giờ vượt ngưỡng. Đọc tỷ lệ cùng quy mô mẫu, tránh kết luận nhân quả.
-6. **Shipper.** Bộ lọc dùng vùng chính cả kỳ. So với lịch sử của shipper 1426 trong notebook 03 và vùng giao trên từng đơn. Chỉ số 1.981 minh họa sai lệch khi gán ngược vùng hiện tại.
-7. **ETA.** Chỉ rõ giới hạn 12 đơn dương mỗi shipper mỗi ngày ở Protocol B. Mở notebook 06 để giải thích Bảng 4.8, đặc biệt đơn 2053494 được dự báo nhưng không được chấm.
-8. **Phát lại.** Cho xem đơn 1213589 trước nhận, sau nhận và sau giao. Mốc 08:18:01 mới hiển thị thời lượng 101 phút. Giải thích vì sao giờ giao và GPS sau giao không được dùng cho chính dự báo đó.
-
-## Khi cần đối chiếu
-
-Nếu dashboard ẩn dữ liệu, kiểm tra lượt mới nhất và mã công bố trong MySQL. Một ca kiểm thử tích hợp cố ý làm gián đoạn Serving sẽ tạo lượt Failed trên Prefect, có bảng và khóa riêng. Đối chiếu đúng UUID trong hồ sơ nghiệm thu.
+Khi mất kết nối với Docker, trình bày ảnh thực đã chụp và manifest kèm hash. Nêu rõ đang dùng bằng chứng lưu từ trước. Không chạy lại huấn luyện ngay trong thời lượng bảo vệ.

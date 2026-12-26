@@ -1,25 +1,11 @@
-# Kiểm kê trước Silver
+# Đối soát Yantai
 
-[Notebook 00](../notebooks/00_data_audit.ipynb) đọc từng cột dạng chuỗi, kiểm checksum nguồn và tạo cờ chất lượng trên tất cả các dòng. [Đối soát độc lập](../scripts/checks/doi_soat_nghiep_vu.py) nhóm sau khi kiểm hai mốc thời gian.
+CSV gốc có 206.431 mã và 17 trường. Hợp đồng tên, thứ tự trong src/lakehouse/config.py. Thời gian phân tích là giờ địa phương Asia/Shanghai, gắn năm 2022. Trường ds chỉ là thuộc tính nguồn. Các cột accept_time, delivery_time là hai mốc nghiệp vụ.
 
-~~~powershell
-docker compose exec -T jupyter python -m scripts.checks.doi_soat_nghiep_vu --threshold 485 --output reports/tlcn-runs/audit.json --hinh reports/tlcn-runs/charts
-~~~
+1. Kiểm SHA trong config/source.sha256, schema, độ rộng và khóa. Khóa trống hoặc trùng làm dừng batch. Không âm thầm giữ một dòng.
+2. Silver giữ khoảng thời gian dương. Dữ liệu đăng ký có 369 đơn 0 phút sang Rejected. GPS thiếu không đủ để loại đơn khỏi thống kê thời lượng. Đơn trên 24 giờ được giữ, có đối chứng khi bỏ nhóm này.
+3. Ngày nhận gắn với khối lượng và thời lượng. Ngày giao gắn với số hoàn tất. Đối soát số dư với đếm trực tiếp từng ngày, kể cả ngày trống.
+4. Lịch sử ETA lấy từ Bronze, giữ cả sự kiện làm thay đổi hàng đợi. Lọc nhãn dương khi chấm, không lấy thông tin tương lai. Xem [đặc trưng](ml.md).
+5. Kiểm độc lập đọc lại CSV bằng pandas trong pipeline/checks.py và pipeline/verify.py. Hồi quy đặc thù trong config/regression.json tách khỏi bất biến về grain, khóa ngoại, phân hoạch, thời gian và liên kết. Các mốc chỉ áp dụng cho đúng bản CSV. Thay bộ dữ liệu cần đánh giá lại thiết kế.
 
-Đặt ngưỡng theo bảng pipeline_run_info. Chọn đường dẫn đầu ra mới. Cờ có thể chồng lấn nên không cộng các nhóm lỗi để suy ra số đơn bị loại.
-
-| Điều kiện | Cách xử lý |
-|---|---|
-| Mã trống, trùng hoặc sai thứ tự 17 cột | Dừng trước khi ghi Bronze |
-| Thiếu mốc hoặc giao không sau nhận | Rejected ghi lý do. Trên nguồn hiện có 369 dòng bằng 0 |
-| Nhận và giao khác ngày | 2.987 đơn, bao gồm 337 đơn có thời lượng tối đa 24 giờ |
-| Trên 24 giờ | 2.650 đơn. Giữ để tính chỉ số và so độ nhạy |
-| GPS nhận không hợp lệ | 2.424 dòng nguồn. Kiểm tra thời lượng riêng, không loại chỉ vì thiếu tọa độ |
-
-Mỗi ngày phân tích dùng giờ Yên Đài. Thời gian giao qua tháng 11 vẫn được tính cho những đơn nhận trong tháng 10. Kiểm tra SCD2 trên Silver giúp tránh trộn số shipper từ toàn bộ CSV với những người có đơn hợp lệ.
-
-- [Data card LaDe-D cho dữ liệu giao hàng](https://huggingface.co/datasets/Cainiao-AI/LaDe-D)
-- [Data card LaDe và các bài toán benchmark](https://huggingface.co/datasets/Cainiao-AI/LaDe)
-- [Mã benchmark của tác giả](https://github.com/wenhaomin/LaDe)
-- [Website LaDe](https://cainiaotechai.github.io/LaDe-website/)
-- [Bài báo LaDe](https://arxiv.org/abs/2306.10675)
+Dùng `docker compose run --rm --no-deps --entrypoint python batch -m scripts.bench_semantics --csv /input/delivery_yt.csv --out /artifacts/doi-soat` để tính đối chứng trong thư mục mới.

@@ -56,7 +56,6 @@ services:
       MINIO_ACCESS_KEY: ${STORE_USER}
       MINIO_SECRET_KEY: ${STORE_PASSWORD}
       SPARK_SHUFFLE_PARTITIONS: "4"
-      PREFECT_API_URL: ${PREFECT_API_URL:-}
       PREFECT_SERVER_EPHEMERAL_STARTUP_TIMEOUT_SECONDS: "180"
       PREFECT_SERVER_ANALYTICS_ENABLED: "false"
       PYSPARK_SUBMIT_ARGS: --master local[2] --driver-memory 1900m --conf spark.driver.extraClassPath=/jars/* --conf spark.driver.extraJavaOptions=-XX:ActiveProcessorCount=3 --conf spark.sql.shuffle.partitions=4 --conf spark.ui.enabled=false --conf spark.sql.execution.arrow.pyspark.enabled=true pyspark-shell
