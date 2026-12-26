@@ -8,3 +8,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 procps
 COPY requirements.lock /tmp/
 RUN python -m pip install --no-cache-dir -r /tmp/requirements.lock && python -m pip check
 WORKDIR /work
+COPY requirements-prefect.lock /tmp/
+RUN pip install --no-cache-dir -r /tmp/requirements-prefect.lock && pip check && python -c "import prefect.server.api.server"

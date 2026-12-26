@@ -319,5 +319,9 @@ def main():
             {"Chất lượng": quality, "Truy vết": lineage, "Mô hình": eta_ui.evaluation,
              "Dự đoán": eta_ui.predict}[page](m, frame)
     except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") == "NoSuchKey":
+            st.info("Chưa đọc được bản công bố. Nếu đây là máy mới, hãy chạy batch và đợi PUBLISHED rồi tải lại trang.")
+            st.code("docker compose run --rm --no-deps batch")
+            return
         print("Snapshot unavailable", type(exc).__name__, flush=True)
         st.error("Không thể đọc đầy đủ bản công bố. Kiểm tra MinIO, quyền đọc và kết quả kiểm thử pipeline.")

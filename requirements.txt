@@ -17,3 +17,4 @@ xxhash==3.5.0
 joblib==1.5.2
 jupyterlab==4.5.1
 nbclient==0.10.4
+-r requirements-prefect.lock
