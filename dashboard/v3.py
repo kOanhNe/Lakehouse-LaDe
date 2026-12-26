@@ -2,8 +2,7 @@
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-import insights
-import eta_delta as eta_ui
+from dashboard import insights, eta_delta as eta_ui
 from dashboard import delta_reader as dr
 
 TEAL = "#007c78"
@@ -16,12 +15,7 @@ st.markdown("""<style>
 [data-testid="stVerticalBlock"]{gap:.75rem}
 [data-testid="stMetric"]{min-width:0}
 [data-testid="stBaseButton-primary"]{background:#006c65;border-color:#006c65}
-.eta-lane{display:grid;grid-template-columns:9rem 1fr 9rem;align-items:center;gap:1.1rem;padding:.35rem 0}
-.eta-lane strong{text-align:right;font-variant-numeric:tabular-nums}
-.eta-track{height:7px;background:#dfe7ed;border-radius:5px}
-.eta-track div{height:100%;position:relative;border-radius:5px}
-.eta-track div:after{content:"";position:absolute;right:-6px;top:-3px;width:13px;height:13px;border-radius:50%;background:currentColor}
-@media(max-width:720px){.block-container{padding:3.5rem 1rem}.eta-lane{grid-template-columns:1fr auto;gap:.6rem}.eta-track{grid-column:1/3;grid-row:2}}
+@media(max-width:720px){.block-container{padding:3.5rem 1rem}}
 [data-testid="stMetricValue"] {font-weight:600;font-size:1.85rem}
 [data-testid="stMetricLabel"] p {font-size:1rem}
 [data-testid="stMetric"] {border-top:3px solid #16867e;padding:12px 4px}
@@ -70,7 +64,7 @@ def overview(tables, total):
     daily = tables["agg_daily_balance"].sort_values("date_key")
     st.subheader("Cân đối đơn theo ngày")
     choices = pd.to_datetime(daily.full_date).dt.date.to_list()
-    reference = pd.Timestamp("2022-09-13").date()
+    reference = choices[int(daily.closing.to_numpy().argmax())]
     day = st.selectbox("Ngày quan sát tại Yên Đài", choices, format_func=lambda x: x.strftime("%d/%m/%Y"),
                        index=choices.index(reference) if reference in choices else 0, width=260)
     row = daily.iloc[choices.index(day)]
@@ -98,7 +92,7 @@ def overview(tables, total):
         top = dist.loc[dist.total_orders.idxmax()]
         st.caption(f"Nhóm {labels[int(top.bucket)-1]} phút có nhiều đơn nhất ({number(top.total_orders)}). Mở ở cận dưới, đóng ở cận trên.")
     st.caption(f"Trung vị {number(total.median_delivery_minutes)} phút · P90 toàn kỳ "
-               f"{number(total.p90_delivery_minutes)} phút · {number(total.couriers)} shipper.")
+               f"{number(total.p90_delivery_minutes)} phút · {number(total.couriers)} nhân viên giao hàng.")
 
 
 def areas(tables):
@@ -148,7 +142,7 @@ def hours(tables):
     with b:
         plot(px.line(rows, x="accept_hour", y="late_rate", markers=True, color_discrete_sequence=[ORANGE],
                      labels={"accept_hour": "Giờ nhận", "late_rate": "Tỷ lệ vượt"}).update_yaxes(tickformat=".0%"))
-    st.caption("Đối chiếu 06 giờ và 10 giờ theo vùng. Khác biệt về số đơn và nhân sự có thể ảnh hưởng kết quả.")
+    st.caption("Cần đọc tỷ lệ cùng số đơn nhận để nhận biết giờ có ít quan sát.")
     group_table(rows, "accept_hour", "Giờ nhận")
 
 
@@ -176,101 +170,154 @@ def sensitivity(tables):
 
 def couriers(tables):
     row = tables["agg_scd2"].iloc[0]
-    st.subheader("Lịch sử vùng chính của shipper")
-    cards([("Shipper", number(row.couriers)), ("Phiên bản vùng", number(row.versions)),
+    st.subheader("Lịch sử vùng chính của nhân viên giao hàng")
+    cards([("Nhân viên", number(row.couriers)), ("Phiên bản vùng", number(row.versions)),
            ("Đơn đổi vùng nếu dùng bản mới nhất", number(row.reassigned))])
-    st.write(f"Có **{number(row.order_vs_history)} đơn** có vùng giao khác vùng chính của shipper ngày nhận. "
+    st.write(f"Có **{number(row.order_vs_history)} đơn** có vùng giao khác vùng chính của nhân viên giao hàng ngày nhận. "
              "Vùng chính xác định theo số đơn nhận, khi hòa chọn mã nhỏ hơn.")
+    st.caption("Vùng hoạt động được suy ra từ đơn nhận. Dữ liệu không có lịch điều chuyển nhân sự.")
     rows = tables["agg_courier_performance"]
-    region = choose_region("Vùng chính của shipper trong cả kỳ", rows.main_region_id.unique(), 111)
-    st.caption("Bảng dưới tính trên mọi đơn của mỗi shipper, kể cả đơn ở vùng khác.")
-    group_table(rows[rows.main_region_id.eq(region)].sort_values("total_orders", ascending=False), "courier_id", "Shipper")
+    region = choose_region("Vùng chính của nhân viên giao hàng trong cả kỳ", rows.main_region_id.unique(), 111)
+    st.caption("Bảng dưới tính trên mọi đơn của mỗi nhân viên giao hàng, kể cả đơn ở vùng khác.")
+    group_table(rows[rows.main_region_id.eq(region)].sort_values("total_orders", ascending=False), "courier_id", "Nhân viên")
 
 
-def eta(tables):
-    st.subheader("Protocol B · Dự đoán lúc nhận đơn")
-    scores = insights.point_score_window(tables["eta_safe_metrics"])
-    if scores.empty:
-        st.info("Chưa có Protocol B cho lượt này.")
-        spark_results(tables)
+def quality(m, frame):
+    tables = m["tables"]
+    counts = {name: tables[name]["rows"] for name in ("bronze", "silver", "rejected", "fact")}
+    st.subheader("Chất lượng dữ liệu và công bố")
+    cards([(key.title(), number(count)) for key, count in counts.items()])
+    partition = counts["bronze"] == counts["silver"] + counts["rejected"]
+    valid = counts["silver"] == counts["fact"] and counts["bronze"] > 0
+    if not partition or not valid:
+        st.error("Chênh lệch số dòng giữa các tầng.")
         return
-    scores = scores.sort_values("seed")
-    row = scores.iloc[0]
-    st.write(f"Chấm lượt nhận từ {row.score_start} đến trước {row.score_end_exclusive}. "
-             "Chọn tối đa **12 đơn có thời lượng dương cho mỗi shipper mỗi ngày**. Điều kiện này chỉ biết sau giao.")
-    cards([("Đơn mỗi seed", number(row.n)), ("Số seed", number(len(scores))),
-           ("MAE trung bình (phút)", number(scores.mae.mean(), 2))])
-    st.caption("MAE và RMSE tính bằng phút. acc30_pct tính theo phần trăm.")
-    st.dataframe(scores[["seed", "n", "mae", "rmse", "acc30_pct"]].round(2), hide_index=True, width="stretch")
-    st.caption("Kết quả Protocol B và Spark ML dưới đây thuộc hồ sơ lịch sử đã khóa. Lượt này không huấn luyện lại. "
-               "Bảng 4.8 dùng tập ứng viên riêng từ CSV và hồi quy NumPy 21 đặc trưng. "
-               "Không xếp hạng các phương pháp trên tập chấm khác nhau.")
-    spark_results(tables)
+    st.write(f"**{number(counts['silver']/counts['bronze']*100, 3)}%** đơn hợp lệ. "
+             "Silver giữ đơn qua ngày, đơn trên 24 giờ và đơn thiếu GPS nếu thời lượng dương.")
+    rejects = frame("rejected")
+    if len(rejects):
+        data = rejects.groupby(["reject_reason", "q_zero_duration", "q_negative_duration"]).size().reset_index()
+        data.columns = ["Mã lý do", "Bằng 0 phút", "Âm", "Số đơn"]
+        st.dataframe(data, hide_index=True)
+    st.write(f"**{m['status']}** · Kết thúc {m['ended_at']}")
+    st.code(f"Prefect    {m['prefect_run_id']}\nRun        {m['run_id']}\nAttempt    {m['attempt_id']}\nCSV SHA256 {m['source_sha256']}")
+    if m["checks"]["passed"]:
+        st.success("Đã qua kiểm tra trước công bố. Xem kết quả kiểm tra khóa, chiều và lược đồ bên dưới.")
+    with st.expander("Kết quả kiểm tra của pipeline"):
+        st.json(m["checks"])
+    info = pd.DataFrame([dict(table=k, rows=v["rows"], version=v["version"], uuid=v["id"])
+                         for k, v in tables.items()])
+    info.columns = ["Bảng", "Dòng", "Phiên bản Delta", "UUID"]
+    st.dataframe(info, hide_index=True, width="stretch")
+    with st.expander("Thời gian thực thi (giây)"):
+        st.json(m["timings"])
 
 
-def spark_results(tables):
-    with st.expander("Spark MLlib · Tập chấm từ Fact"):
-        st.write("Tám biến số và hai biến phân loại. Hồi quy này dùng tập chấm và đặc trưng khác Bảng 4.8.")
-        st.dataframe(insights.spark_baseline_metrics(tables["ml_metrics"]), hide_index=True)
-        st.dataframe(tables["agg_region_error"].sort_values("region_id"), hide_index=True)
+def fields(data):
+    row = data.iloc[0]
+    return pd.DataFrame({"Trường": row.index, "Giá trị": ["—" if pd.isna(v) else str(v) for v in row]})
 
 
-def operational(page,run,tables):
-    status=run["status"]
-    total = tables["agg_overview"].iloc[0]
-    daily = tables["agg_daily_balance"]
-    st.caption(f"Yên Đài  ·  Nhận và giao {daily.full_date.min():%d/%m/%Y} – {daily.full_date.max():%d/%m/%Y}  ·  "
-               f"{number(total.total_orders)} đơn hợp lệ  ·  {number(total.regions)} vùng  ·  Dữ liệu lịch sử")
-    st.write(f"**{number(total.over_threshold)} đơn ({number(100*total.over_threshold/total.total_orders,2)}%)** vượt ngưỡng theo dõi **{number(run['threshold'])} phút**. "
-             "Không có giờ hẹn để đánh giá giao đúng hạn.")
-    if page == 0:
-        overview(tables,total)
-        with st.expander("Lakehouse giữ lại những gì?"):
-            st.write("Bronze giữ bản ghi nguồn. Silver tách đơn không hợp lệ sang Rejected. "
-                     "Fact nối hai ngày nhận và giao với lịch sử vùng. Báo cáo chỉ mở khi mã công bố đồng nhất.")
-            st.write("Các chỉ số trên dùng đơn có thời lượng dương. Bảng phục vụ không cung cấp trực tiếp tổng số dòng bị loại.")
-    elif page == 1:
-        choice = st.radio("Góc nhìn",["Vùng giao","Giờ nhận","Trên 24 giờ","Shipper"], horizontal=True,
-                          label_visibility="collapsed")
-        {"Vùng giao":areas,"Giờ nhận":hours,"Trên 24 giờ":sensitivity,"Shipper":couriers}[choice](tables)
+def lineage(m, frame):
+    st.subheader("Truy vết từ đơn hàng đến chỉ số")
+    st.caption(f"Nguồn CSV · {m['source_uri']} · Snapshot {m['attempt_id']}")
+    mode = st.radio("Hướng truy vết", ["Từ mã đơn", "Từ vùng và ngày nhận"], horizontal=True)
+    if mode == "Từ vùng và ngày nhận":
+        groups = frame("agg_region_daily")
+        area = st.selectbox("Vùng giao", sorted(groups.region_id.unique()))
+        daily = groups[groups.region_id.eq(area)]
+        day = st.selectbox("Ngày nhận", sorted(daily.order_date.unique()))
+        members = insights.group_members(frame("fact"), area, day)
+        summary = daily[daily.order_date == day].iloc[0]
+        over = members.delivery_minutes.gt(m["threshold"]).sum()
+        if len(members) != summary.total_orders or over != summary.over_threshold:
+            raise ValueError("KPI membership mismatch")
+        st.write(f"Đối chiếu Fact với Gold · **{number(len(members))} đơn**, **{number(over)} vượt ngưỡng**.")
+        st.dataframe(members, hide_index=True, height=190)
+        identifier = st.selectbox("Chọn đơn từ Fact", members.order_id.astype(str).tolist())
     else:
-        eta(tables)
-    with st.expander("Kiểm tra lượt công bố"):
-        st.write(f"{status} · Kết thúc {run['ended_at']} · Chỉ đọc các bảng cùng mã của lượt mới nhất.")
-        st.code(f"Prefect {run['prefect_run_id']}\nDelta {run['run_id']}")
-        st.button("Đọc lại dữ liệu")
+        default = frame("state").order_id.iloc[0]
+        identifier = st.text_input("Nhập order_id", value=str(default), key="trace_id").strip()
+    with st.spinner("Đang đối chiếu các khóa trên cùng bản công bố…"):
+        trace = insights.trace_order(frame, identifier)
+    if not trace:
+        st.warning("Không tìm thấy mã đơn trong Bronze.")
+        return
+    with st.expander("CSV → Bronze · Bản ghi gốc"):
+        st.dataframe(fields(trace["bronze"]), hide_index=True)
+    if "rejected" in trace:
+        invalid = trace["rejected"]
+        st.warning(f"Rejected · {invalid.reject_reason.iloc[0]}. Đơn không tham gia Fact và KPI thời lượng.")
+        st.dataframe(fields(invalid), hide_index=True)
+        return
+    order = trace["fact"].iloc[0]
+    hist = trace["dim_courier.courier_sk"].iloc[0]
+    cards([("Thời lượng (phút)", number(order.delivery_minutes, 1)), ("Vùng giao", str(order.region_id)),
+           ("Vùng hoạt động", str(order.courier_region_id)), ("Nhân viên", str(order.courier_id))])
+    st.write(f"Phiên bản SCD2 **{hist.courier_sk}** · Hiệu lực từ {hist.effective_date} "
+             f"đến trước {hist.end_date}. Vùng suy ra theo số đơn trong ngày.")
+    if order.q_accept_gps_invalid:
+        st.info("GPS lúc nhận thiếu hoặc không hợp lệ. Đơn vẫn tham gia KPI thời lượng.")
+    if order.q_cross_day:
+        st.info("Giao khác ngày nhận. Hai ngày sự kiện đóng góp vào hai mốc số dư.")
+    with st.expander("Silver → Fact → Dimension"):
+        labels = [key for key in trace if key in ("silver", "fact") or key.startswith("dim_")]
+        key = st.selectbox("Kiểm tra bản ghi", labels)
+        st.dataframe(fields(trace[key]), hide_index=True)
+    st.write("**Nhóm KPI của đơn**")
+    daily = trace["agg_region_daily"].iloc[0]
+    st.caption(f"Vùng {order.region_id} · ngày nhận {order.order_date} · {number(daily.total_orders)} đơn, "
+               f"{number(daily.over_threshold)} vượt ngưỡng. Các nhóm liên kết bằng khóa từ Fact.")
+    kpi = st.selectbox("Nhóm tổng hợp", [key for key in trace if key.startswith("agg_")])
+    st.dataframe(trace[kpi], hide_index=True)
+    if trace["state"].empty:
+        st.info("Không thuộc tập ứng viên ETA của lần chạy này.")
+    else:
+        with st.expander("Đặc trưng tại thời điểm nhận"):
+            st.dataframe(fields(trace["state"][m["ml"]["features"]]), hide_index=True)
+        st.dataframe(trace["predictions"][["configuration", "predicted_minutes", "absolute_error"]].rename(
+            columns={"configuration": "Cấu hình", "predicted_minutes": "Dự đoán (phút)",
+                     "absolute_error": "Sai số tuyệt đối (phút)"}), hide_index=True)
+
+
+@st.cache_data(max_entries=36, ttl=300, show_spinner=False)
+def cached(digest, name, entry):
+    return dr.load(dr.client(), entry)
 
 
 def main():
-    st.markdown('<div class="brand">LADE &nbsp; / &nbsp; YÊN ĐÀI &nbsp; &nbsp; · &nbsp; &nbsp; GIAO HÀNG CHẶNG CUỐI</div>',unsafe_allow_html=True)
-    pages = ["01  Tổng quan giao hàng","02  Phân tích vận hành","03  Dự đoán giao hàng","04  Đánh giá mô hình"]
-    nav = st.segmented_control("Chức năng",pages,default=pages[2],width="stretch",label_visibility="collapsed")
-    if nav is not None:
-        st.session_state.current_page = pages.index(nav)
-    page = st.session_state.get("current_page", 2)
+    st.markdown('<div class="brand">LADE &nbsp; / &nbsp; YÊN ĐÀI &nbsp; · &nbsp; GIAO HÀNG CHẶNG CUỐI</div>',
+                unsafe_allow_html=True)
+    pages = ["Tổng quan", "Phân tích", "Chất lượng", "Truy vết", "Mô hình", "Dự đoán"]
+    page = st.segmented_control("Chức năng", pages, default=pages[0], width="stretch",
+                                label_visibility="collapsed") or pages[0]
     try:
-        manifest,digest=dr.discover(dr.client())
-        st.caption(f"MinIO · Delta Lake · {manifest['status']} · {manifest['run_id']} · {manifest['ended_at']}")
+        m, digest = dr.discover(dr.client())
+        st.caption(f"MinIO · Delta Lake · {m['status']} · {m['run_id']} · {m['ended_at']}")
+
         def frame(name):
-            entry=manifest["tables"][name]
-            return cached(digest,name,entry["uri"],entry["version"],entry)
-        if page in (2,3):
-            eta_ui.offline(page==3,manifest,digest,frame)
-        if page!=2:
-            tables={k:frame(k) for k in (dr.HIST if page==3 else [])+dr.AGG}
-            if page==3:
-                with st.expander("Đối soát kỹ thuật · Protocol B và Spark trên tập khác"):
-                    operational(page,manifest,tables)
+            entry = m["tables"][name]
+            if name in ("bronze", "silver", "fact"):
+                return dr.load(dr.client(), entry)
+            return cached(digest, name, entry)
+
+        if page in pages[:2]:
+            tables = {key: frame(key) for key in dr.AGG}
+            total = tables["agg_overview"].iloc[0]
+            daily = tables["agg_daily_balance"]
+            st.caption(f"Toàn kỳ {daily.full_date.min():%d/%m/%Y} – {daily.full_date.max():%d/%m/%Y} · "
+                       f"{number(total.total_orders)} đơn hợp lệ · {number(total.regions)} vùng giao")
+            st.write(f"**{number(total.over_threshold)} đơn ({number(total.late_rate * 100, 2)}%)** vượt "
+                     f"**{number(m['threshold'])} phút**. Dữ liệu thiếu hạn giao để kết luận vi phạm SLA.")
+            if page == pages[0]:
+                overview(tables, total)
             else:
-                operational(page,manifest,tables)
+                options = {"Vùng giao": areas, "Giờ nhận": hours, "Trên 24 giờ": sensitivity, "Nhân viên": couriers}
+                view = st.radio("Góc nhìn", list(options), horizontal=True)
+                options[view](tables)
+        else:
+            {"Chất lượng": quality, "Truy vết": lineage, "Mô hình": eta_ui.evaluation,
+             "Dự đoán": eta_ui.predict}[page](m, frame)
     except Exception as exc:
-        print("Snapshot unavailable",type(exc).__name__,flush=True)
-        st.error("Chưa đọc được phiên dữ liệu hoàn chỉnh. Kiểm tra MinIO, quyền đọc và bản công bố.")
-
-
-@st.cache_data(max_entries=42,ttl=300,show_spinner=False)
-def cached(digest,name,uri,version,entry):
-    return dr.load(dr.client(),entry)
-
-
-main()
+        print("Snapshot unavailable", type(exc).__name__, flush=True)
+        st.error("Không thể đọc đầy đủ bản công bố. Kiểm tra MinIO, quyền đọc và kết quả kiểm thử pipeline.")

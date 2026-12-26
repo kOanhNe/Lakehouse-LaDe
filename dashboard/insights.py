@@ -1,12 +1,5 @@
-"""Tổng hợp theo đúng tập đơn và số đếm do MySQL công bố."""
+"""Pure operations on one published snapshot, shared with the demonstration notebooks."""
 import pandas as pd
-
-
-def spark_baseline_metrics(metrics: pd.DataFrame) -> pd.DataFrame:
-    """Select rows evaluated on the Spark cohort, including its reference baselines."""
-    cohorts = ["test (tất cả)", "test (<=24h)", "test (<=24h, GPS hợp lệ)"]
-    return metrics.loc[metrics["cohort"].isin(cohorts)]
-
 
 def rank_late_orders(groups: pd.DataFrame, group_column: str) -> pd.DataFrame:
     """Rank by estimated late volume, retaining the denominator and rate."""
@@ -25,20 +18,75 @@ def weekly_activity(daily: pd.DataFrame) -> pd.DataFrame:
     return grouped.assign(late_rate=grouped.late_orders_est / grouped.total_orders.where(grouped.total_orders.gt(0)))
 
 
-def point_score_window(metrics: pd.DataFrame) -> pd.DataFrame:
-    """Keep the seeds for one Protocol B evaluation cohort."""
-    if "protocol" in metrics:
-        metrics = metrics.loc[metrics.protocol.eq("B")]
-    if metrics.empty:
-        return metrics
-    cohort_columns = ("variant", "evaluation_scope", "split", "score_start", "score_end_exclusive", "n")
-    cohorts = metrics
-    if "score_start" in cohorts and cohorts.score_start.notna().any():
-        cohorts = cohorts.sort_values("score_start", ascending=False, kind="stable")
-    elif "split" in cohorts and cohorts.split.eq("test").any():
-        cohorts = cohorts.loc[cohorts.split.eq("test")]
-    match = pd.Series(True, index=cohorts.index)
-    first = cohorts.iloc[0]
-    for column in (name for name in cohort_columns if name in cohorts):
-        match &= cohorts[column].isna() if pd.isna(first[column]) else cohorts[column].eq(first[column])
-    return cohorts.loc[match]
+def select_order(data, order_id):
+    return data.loc[data.order_id.astype(str) == str(order_id).strip()].copy()
+
+
+def group_members(fact, region, day):
+    return fact.loc[fact.region_id.eq(region) & pd.to_datetime(fact.order_date).eq(pd.Timestamp(day)),
+                    ["order_id", "courier_id", "delivery_minutes", "accept_hour_key"]].copy()
+
+
+def trace_order(frame, order_id):
+    """Return the matching branch only. Do not infer membership from aggregate values."""
+    bronze = select_order(frame("bronze"), order_id)
+    if bronze.empty:
+        return {}
+    if len(bronze) != 1:
+        raise ValueError("Duplicate Bronze key")
+    trace = {"bronze": bronze}
+    rejected = select_order(frame("rejected"), order_id)
+    if not rejected.empty:
+        return {**trace, "rejected": rejected}
+    for name in ("silver", "fact"):
+        trace[name] = select_order(frame(name), order_id)
+        if len(trace[name]) != 1:
+            raise ValueError("Order partition or Fact key mismatch")
+    order = trace["fact"].iloc[0]
+    for table, column, field in [
+        ("dim_courier", "courier_sk", "courier_sk"),
+        ("dim_region", "region_sk", "region_sk"),
+        ("dim_aoi", "aoi_sk", "aoi_sk"),
+        ("dim_date", "date_key", "accept_date_key"),
+        ("dim_date", "date_key", "delivery_date_key"),
+        ("dim_hour", "hour_key", "accept_hour_key"),
+        ("agg_courier_performance", "courier_id", "courier_id"),
+        ("agg_region_summary", "region_id", "region_id"),
+        ("agg_hourly", "accept_hour", "accept_hour_key"),
+        ("agg_daily_balance", "date_key", "accept_date_key"),
+        ("agg_daily_balance", "date_key", "delivery_date_key"),
+    ]:
+        data = frame(table)
+        hit = data[data[column] == order[field]].copy()
+        if len(hit) != 1:
+            raise ValueError("Broken dimension or aggregate key")
+        trace[table + "." + field] = hit
+    history = trace["dim_courier.courier_sk"].iloc[0]
+    if not (history.effective_date <= order.order_date < history.end_date and
+            history.courier_id == order.courier_id and history.region_id == order.courier_region_id):
+        raise ValueError("SCD2 mismatch")
+    daily = frame("agg_region_daily")
+    trace["agg_region_daily"] = daily[daily.region_id.eq(order.region_id) &
+                                      daily.order_date.eq(order.order_date)].copy()
+    for key in ("state", "predictions"):
+        trace[key] = select_order(frame(key), order_id)
+    return trace
+
+
+def same_cohort(metrics, predictions, experiment_id):
+    """Fail closed on different identifiers, evaluation order sets or labels."""
+    if (metrics.empty or metrics.configuration.duplicated().any() or
+            not metrics.experiment_id.eq(experiment_id).all() or
+            not predictions.experiment_id.eq(experiment_id).all() or
+            set(metrics.configuration) != set(predictions.configuration)):
+        raise ValueError("Different experiments")
+    rows = predictions.loc[predictions.evaluation_eligible.eq(True)]
+    cohort = None
+    for config, n in zip(metrics.configuration, metrics.n):
+        labels = rows.loc[rows.configuration.eq(config)].set_index("order_id").actual_minutes.sort_index()
+        if len(labels) != n or labels.empty or not labels.index.is_unique or not labels.gt(0).all():
+            raise ValueError("Invalid evaluation cohort")
+        if cohort is not None and not labels.equals(cohort):
+            raise ValueError("Different evaluation cohorts")
+        cohort = labels
+    return rows

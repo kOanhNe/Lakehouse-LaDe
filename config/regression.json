@@ -1,0 +1,6 @@
+{
+  "bronze": 206431, "columns": 17, "silver": 206062, "zero": 369,
+  "fact": 206062, "cross_day": 2987, "over_24h": 2650, "over_threshold": 22222,
+  "couriers": 203, "versions": 226, "reassigned": 1981, "days": 189,
+  "features": 21, "candidates": 12519, "evaluation": 12504
+}

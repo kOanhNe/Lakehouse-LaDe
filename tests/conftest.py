@@ -3,11 +3,11 @@ import pytest
 
 @pytest.fixture(scope="session")
 def local_spark():
-    pytest.importorskip("pyspark", reason="Spark unit tests run in the Jupyter container")
+    pytest.importorskip("pyspark", reason="Spark unit tests run in the batch container")
     from pyspark.sql import SparkSession
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PYSPARK_SUBMIT_ARGS", "pyspark-shell")
+        patch.setenv("PYSPARK_SUBMIT_ARGS", "--conf spark.ui.enabled=false --conf spark.driver.extraJavaOptions=-XX:ActiveProcessorCount=2 pyspark-shell")
         spark = (SparkSession.builder.master("local[2]").appName("lakehouse-unit")
                  .config("spark.sql.shuffle.partitions", "2")
                  .config("spark.sql.session.timeZone", "Asia/Shanghai")

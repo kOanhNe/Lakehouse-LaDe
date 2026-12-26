@@ -1,0 +1,62 @@
+version: tlcn-eta-1
+scope: historical_development
+seed: 42
+source_sha256: aa5bca7fdaa8c89d4ab50a2ed2b94fb09f608acc49fc1108a1a612e9c0f5a7ad
+# Asia/Shanghai local accept dates, 7 days of validation and 7 of calibration before each 12-day window.
+starts:
+  F1: "2022-07-15"
+  F2: "2022-08-15"
+  F3: "2022-09-13"
+  F4: "2022-10-15"
+selection: [validation_mae, negative_validation_acc30_pct, configuration]
+# Same budget in batch and standalone mode. Each forest sees all fit keys.
+forest:
+  trials: 3
+  space:
+    n_estimators: [32]
+    max_depth: [10, 15]
+    min_samples_leaf: [5, 20]
+    max_features: [0.5, 0.8]
+lightgbm:
+  trials: 10
+  space:
+    n_estimators: [180, 360]
+    num_leaves: [15, 31, 63]
+    learning_rate: [0.03, 0.06]
+    min_child_samples: [20, 80]
+    reg_lambda: [1, 5]
+quantile:
+  n_estimators: 2000
+  learning_rate: 0.03
+  num_leaves: 31
+  max_depth: -1
+  subsample: 0.8
+  colsample_bytree: 0.9
+  reg_lambda: 1.0
+  n_jobs: 1
+  deterministic: true
+  force_row_wise: true
+  verbosity: -1
+  metric: quantile
+features:
+  - pending_order_count
+  - completed_order_count
+  - courier_avg_min
+  - distance_to_last_delivery_km
+  - candidate_lat
+  - candidate_lng
+  - candidate_aoi_type
+  - candidate_region_id
+  - accept_hour
+  - aoi_past_avg_min
+  - aoi_past_count
+  - accept_to_stop_km
+  - courier_accepted_today
+  - courier_delivered_today
+  - courier_idle_min
+  - aoi_recent_count
+  - aoi_recent_avg_min
+  - region_hour_recent_count
+  - region_hour_recent_avg_min
+  - courier_recent_avg_min
+  - courier_recent_gap_avg_min

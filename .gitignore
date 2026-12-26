@@ -20,3 +20,7 @@ logs/
 session_*.txt
 /reports/
 .ruff_cache/
+
+/artifacts/
+/.deps/
+/.runtime/

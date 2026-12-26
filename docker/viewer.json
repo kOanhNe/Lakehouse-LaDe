@@ -8,7 +8,7 @@
         "s3:GetBucketLocation"
       ],
       "Resource": [
-        "arn:aws:s3:::lade"
+        "arn:aws:s3:::yantai-tlcn"
       ]
     },
     {
@@ -17,10 +17,9 @@
         "s3:GetObject"
       ],
       "Resource": [
-        "arn:aws:s3:::lade/snapshots/*",
-        "arn:aws:s3:::lade/_manifest/*",
-        "arn:aws:s3:::lade/models/*",
-        "arn:aws:s3:::lade/probe1/*"
+        "arn:aws:s3:::yantai-tlcn/snapshots/*",
+        "arn:aws:s3:::yantai-tlcn/_manifest/*",
+        "arn:aws:s3:::yantai-tlcn/models/*"
       ]
     }
   ]

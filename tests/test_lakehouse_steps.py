@@ -2,11 +2,14 @@ from datetime import date, datetime
 
 import pytest
 
+
 def test_bronze_contract_and_unique_keys(local_spark, tmp_path, write_lade_csv):
     from lakehouse import etl
     from lakehouse.common import require_unique_orders
 
-    path = write_lade_csv(tmp_path / "orders.csv", [{"order_id": "001"}, {"order_id": "002"}])
+    path = write_lade_csv(
+        tmp_path / "orders.csv", [{"order_id": "001"}, {"order_id": "002"}]
+    )
     raw = etl.read_bronze_csv(local_spark, path.as_uri())
     require_unique_orders(raw)
     assert set(row.order_id for row in raw.collect()) == {"001", "002"}
@@ -14,12 +17,16 @@ def test_bronze_contract_and_unique_keys(local_spark, tmp_path, write_lade_csv):
     with pytest.raises(ValueError, match="CSV LaDe-D"):
         etl.read_bronze_csv(local_spark, malformed.as_uri())
     for invalid_id in ("001", "   "):
-        bad = write_lade_csv(tmp_path / "ids.csv", [{"order_id": "001"}, {"order_id": invalid_id}])
+        bad = write_lade_csv(
+            tmp_path / "ids.csv", [{"order_id": "001"}, {"order_id": invalid_id}]
+        )
         with pytest.raises(ValueError, match="order_id"):
             require_unique_orders(etl.read_bronze_csv(local_spark, bad.as_uri()))
 
 
-def test_silver_cohort_flags_and_rejected_reasons(local_spark, tmp_path, write_lade_csv):
+def test_silver_cohort_flags_and_rejected_reasons(
+    local_spark, tmp_path, write_lade_csv
+):
     from lakehouse import etl
 
     rows = [
@@ -35,7 +42,9 @@ def test_silver_cohort_flags_and_rejected_reasons(local_spark, tmp_path, write_l
     raw = etl.read_bronze_csv(local_spark, path.as_uri())
     silver, rejected = etl.split_silver(raw)
     assert etl.reconcile_silver(raw, silver, rejected) == {
-        "bronze_rows": 7, "silver_rows": 4, "rejected_rows": 3,
+        "bronze_rows": 7,
+        "silver_rows": 4,
+        "rejected_rows": 3,
     }
     accepted = {row.order_id: row for row in silver.collect()}
     assert accepted["normal"].delivery_minutes == 60
@@ -43,29 +52,42 @@ def test_silver_cohort_flags_and_rejected_reasons(local_spark, tmp_path, write_l
     assert accepted["far"].q_accept_distance_gt50km
     assert accepted["gps"].q_accept_gps_invalid and accepted["gps"].distance_km is None
     assert {row.order_id: row.reject_reason for row in rejected.collect()} == {
-        "invalid": "invalid_timestamp", "zero": "non_positive_duration", "negative": "non_positive_duration",
+        "invalid": "invalid_timestamp",
+        "zero": "non_positive_duration",
+        "negative": "non_positive_duration",
     }
     # A duplicate and an omitted ID can leave the total row count unchanged.
-    damaged = silver.filter("order_id <> 'normal'").unionByName(silver.filter("order_id = 'far'"))
+    damaged = silver.filter("order_id <> 'normal'").unionByName(
+        silver.filter("order_id = 'far'")
+    )
     with pytest.raises(ValueError, match="order_id"):
         etl.reconcile_silver(raw, damaged, rejected)
     with pytest.raises(ValueError, match="lý do"):
-        etl.reconcile_silver(raw, silver, rejected.withColumn("reject_reason", rejected.order_id))
+        etl.reconcile_silver(
+            raw, silver, rejected.withColumn("reject_reason", rejected.order_id)
+        )
 
 
 def test_scd2_tie_boundaries_and_join_grain(local_spark):
     from lakehouse.common import courier_history, join_courier_history
 
-    orders = local_spark.createDataFrame([
-        ("a", 1, 20, datetime(2022, 6, 4, 1)),
-        ("b", 1, 10, datetime(2022, 6, 4, 2)),
-        ("c", 1, 20, datetime(2022, 6, 5, 1)),
-        ("d", 1, 10, datetime(2022, 6, 6, 1)),
-    ], ["order_id", "courier_id", "region_id", "accept_ts"])
+    orders = local_spark.createDataFrame(
+        [
+            ("a", 1, 20, datetime(2022, 6, 4, 1)),
+            ("b", 1, 10, datetime(2022, 6, 4, 2)),
+            ("c", 1, 20, datetime(2022, 6, 5, 1)),
+            ("d", 1, 10, datetime(2022, 6, 6, 1)),
+        ],
+        ["order_id", "courier_id", "region_id", "accept_ts"],
+    )
     history = courier_history(orders)
     rows = history.orderBy("effective_date").collect()
     assert [row.region_id for row in rows] == [10, 20, 10]
-    assert [row.end_date for row in rows] == [date(2022, 6, 5), date(2022, 6, 6), date.max]
+    assert [row.end_date for row in rows] == [
+        date(2022, 6, 5),
+        date(2022, 6, 6),
+        date.max,
+    ]
     assert [row.is_active for row in rows] == [False, False, True]
     assert all(row.effective_date < row.end_date for row in rows)
     joined = join_courier_history(orders, history).orderBy("order_id").collect()
@@ -80,149 +102,111 @@ def test_scd2_tie_boundaries_and_join_grain(local_spark):
 def test_haversine_valid_and_invalid_coordinates(local_spark):
     from lakehouse.common import haversine
 
-    coordinates = local_spark.createDataFrame([
-        (37.0, 121.0, 37.0, 121.0),
-        (37.0, 121.0, None, None),
-        (37.0, 121.0, 0.0, 0.0),
-        (37.0, 121.0, 200.0, 121.0),
-        (37.0, 121.0, float("nan"), 121.0),
-    ], ["la1", "ln1", "la2", "ln2"])
-    distances = coordinates.select(haversine("la1", "ln1", "la2", "ln2").alias("km")).collect()
+    coordinates = local_spark.createDataFrame(
+        [
+            (37.0, 121.0, 37.0, 121.0),
+            (37.0, 121.0, None, None),
+            (37.0, 121.0, 0.0, 0.0),
+            (37.0, 121.0, 200.0, 121.0),
+            (37.0, 121.0, float("nan"), 121.0),
+        ],
+        ["la1", "ln1", "la2", "ln2"],
+    )
+    distances = coordinates.select(
+        haversine("la1", "ln1", "la2", "ln2").alias("km")
+    ).collect()
     assert distances[0].km == 0
     assert all(row.km is None for row in distances[1:])
-
-
-def test_spark_baseline_features_do_not_depend_on_future_labels(local_spark, tmp_path, write_lade_csv):
-    from pyspark.sql import functions as F
-
-    from lakehouse import baseline as spark_baseline, etl
-    from lakehouse.common import parse_timestamp
-
-    source = write_lade_csv(tmp_path / "baseline.csv", [
-        {"order_id": "done", "delivery_time": "06-04 08:20:00"},
-        {"order_id": "long", "accept_time": "06-04 08:10:00", "delivery_time": "06-06 10:00:00",
-         "accept_gps_lat": 37.6},
-        {"order_id": "unknown-label", "accept_time": "06-04 08:30:00", "delivery_time": "",
-         "accept_gps_lat": 37.4},
-        {"order_id": "ends-at-query", "accept_time": "06-04 08:45:00", "delivery_time": "06-04 09:00:00"},
-        {"order_id": "candidate", "accept_time": "06-04 09:00:00", "delivery_time": "06-05 00:00:00",
-         "accept_gps_time": "06-04 09:01:00"},
-        {"order_id": "peer", "accept_time": "06-04 09:00:00", "delivery_time": "06-04 11:00:00"},
-        {"order_id": "test-long", "accept_time": "06-05 09:00:00", "delivery_time": "06-07 12:00:00",
-         "accept_gps_time": "06-05 09:01:00"},
-    ])
-    bronze = etl.read_bronze_csv(local_spark, source.as_uri())
-    observed = {r.order_id: r for r in spark_baseline.spark_baseline_features(bronze).collect()}
-    candidate = observed["candidate"]
-    assert candidate.order_rank == observed["peer"].order_rank == 5
-    assert candidate.courier_completed_count == 1 and candidate.courier_completed_avg_min == 20
-    prior_ids = ("done", "long", "unknown-label", "ends-at-query")
-    assert candidate.courier_prior_distance_km == pytest.approx(
-        sum(observed[order_id].gps_distance_km for order_id in prior_ids) / 4,
-    )
-    assert candidate.gps_missing == 1 and candidate.gps_distance_km is None
-    assert observed["test-long"].order_rank == 1
-
-    hidden = (bronze.filter(~F.col("order_id").isin("peer", "test-long"))
-              .withColumn("delivery_time", F.when(F.col("delivery_time") < "06-04 09:00:00",
-                                                  F.col("delivery_time"))))
-    truncated = spark_baseline.spark_baseline_features(hidden).filter(F.col("order_id") == "candidate").first()
-    assert truncated == candidate
-
-    fact, _rejected = etl.split_silver(bronze)
-    cutoff = "2022-06-05"
-    fit, score = spark_baseline.split_spark_baseline_rows(fact, cutoff)
-    fit_ids = {r.order_id for r in fit.select("order_id").collect()}
-    assert fit_ids == {"done", "ends-at-query", "peer"}
-    assert [(r.order_id, r.delivery_minutes) for r in score.select("order_id", "delivery_minutes").collect()] == [
-        ("test-long", 3060),
-    ]
-
-    before_cutoff = parse_timestamp("delivery_time") < F.lit(cutoff).cast("timestamp")
-    masked_bronze = bronze.withColumn("delivery_time", F.when(before_cutoff, F.col("delivery_time")))
-    masked = {r.order_id: r for r in spark_baseline.spark_baseline_features(masked_bronze).collect()}
-    assert all(masked[order_id] == observed[order_id] for order_id in fit_ids)
-    assert observed["test-long"].courier_completed_count == masked["test-long"].courier_completed_count + 1
 
 
 def test_star_schema_and_fact_foreign_keys(local_spark):
     from lakehouse.common import attach_dimension_keys, build_dimensions
 
-    fact = local_spark.createDataFrame([
-        ("a", 10, 100, 2, 37.3, 121.4, datetime(2022, 6, 4, 15), datetime(2022, 6, 5, 1)),
-        ("b", 20, 100, 2, 37.4, 121.5, datetime(2022, 6, 6, 8), datetime(2022, 6, 6, 9)),
-    ], ["order_id", "region_id", "aoi_id", "aoi_type", "lat", "lng", "accept_ts", "delivery_ts"])
+    fact = local_spark.createDataFrame(
+        [
+            (
+                "a",
+                10,
+                100,
+                2,
+                37.3,
+                121.4,
+                datetime(2022, 6, 4, 15),
+                datetime(2022, 6, 5, 1),
+            ),
+            (
+                "b",
+                20,
+                100,
+                2,
+                37.4,
+                121.5,
+                datetime(2022, 6, 6, 8),
+                datetime(2022, 6, 6, 9),
+            ),
+        ],
+        [
+            "order_id",
+            "region_id",
+            "aoi_id",
+            "aoi_type",
+            "lat",
+            "lng",
+            "accept_ts",
+            "delivery_ts",
+        ],
+    )
     dims = build_dimensions(fact)
     assert dims["dim_region"].count() == 2
     assert dims["dim_aoi"].count() == 1
     assert dims["dim_hour"].count() == 24
     days = dims["dim_date"].orderBy("date_key").collect()
     assert [(row.date_key, row.is_weekend) for row in days] == [
-        (20220604, True), (20220605, True), (20220606, False),
+        (20220604, True),
+        (20220605, True),
+        (20220606, False),
     ]
     attached = attach_dimension_keys(fact, dims).orderBy("order_id").collect()
     assert len(attached) == 2
     assert attached[0].aoi_sk == attached[1].aoi_sk
     assert attached[0].region_sk != attached[1].region_sk
-    assert (attached[0].accept_date_key, attached[0].delivery_date_key) == (20220604, 20220605)
+    assert (attached[0].accept_date_key, attached[0].delivery_date_key) == (
+        20220604,
+        20220605,
+    )
     incomplete = {**dims, "dim_date": dims["dim_date"].filter("date_key <> 20220605")}
     with pytest.raises(ValueError, match="delivery_date_key"):
         attach_dimension_keys(fact, incomplete)
-    conflict = fact.withColumn("aoi_type", fact.aoi_type + (fact.order_id == "a").cast("int"))
+    conflict = fact.withColumn(
+        "aoi_type", fact.aoi_type + (fact.order_id == "a").cast("int")
+    )
     with pytest.raises(ValueError, match="aoi_type"):
         build_dimensions(conflict)
 
 
 def test_serving_aggregates_known_orders(local_spark):
-    from lakehouse import baseline as spark_baseline, serving
+    from lakehouse import gold
 
-    fact = local_spark.createDataFrame([
-        ("a", 1, 10, 1.0, 30.0, date(2022, 6, 4), datetime(2022, 6, 4, 15)),
-        ("b", 1, 10, 2.0, 70.0, date(2022, 6, 4), datetime(2022, 6, 4, 16)),
-    ], ["order_id", "courier_id", "region_id", "distance_km", "delivery_minutes", "order_date", "accept_ts"])
-    pred = local_spark.createDataFrame([
-        ("b", 1, 10, 2, 2.0, 16.0, 70.0, 60.0, 55.0, 50.0),
-    ], ["order_id", "courier_id", "region_id", "aoi_type", "distance_km", "accept_hour", "delivery_minutes",
-        "pred_gbt", "pred_lr", "pred_median"])
-    serving = serving.serving_frames(fact, pred, 50)
+    fact = local_spark.createDataFrame(
+        [
+            ("a", 1, 10, 1.0, 30.0, date(2022, 6, 4), datetime(2022, 6, 4, 15)),
+            ("b", 1, 10, 2.0, 70.0, date(2022, 6, 4), datetime(2022, 6, 4, 16)),
+        ],
+        [
+            "order_id",
+            "courier_id",
+            "region_id",
+            "distance_km",
+            "delivery_minutes",
+            "order_date",
+            "accept_ts",
+        ],
+    )
+    serving = gold.operational_frames(fact, 50)
     overview = serving["agg_overview"].first()
-    assert (overview.total_orders, overview.avg_delivery_minutes, overview.late_rate) == (2, 50.0, 0.5)
-    assert serving["agg_region_error"].first().mae_gbt == 10.0
-    assert spark_baseline._metrics(pred, "delivery_minutes", "pred_gbt") == (1, 10.0, 10.0, None)
-
-
-def test_interval_model_is_saved_only_after_mysql_metrics(local_spark, tmp_path, monkeypatch):
-    import numpy as np
-    import pandas as pd
-
-    from eta import batch_eta, intervals
-    from eta.dataset import TARGET
-    from lakehouse import serving
-
-    evaluation = pd.DataFrame({
-        "query_ts": [pd.Timestamp("2022-09-13 08:00")], TARGET: [30.0],
-        "batch_size": [1], "accept_hour": [8.0], "candidate_region_id": [10],
-    })
-
-    class TestModel:
-        available_from = pd.Timestamp("2022-09-13")
-
-        def predict(self, _orders, *, deadline_minutes):
-            return intervals.EtaIntervalCalibration(0., 0.).predict(
-                np.array([[20., 30., 40.]]), deadline_minutes=deadline_minutes,
-            )
-
-        def save(self, path):
-            path.write_text("{}", encoding="utf-8")
-
-    def fail_write(_frame, table, *, run_id):
-        assert (table, run_id) == ("eta_interval_metrics", "failed-run")
-        raise RuntimeError("interval metrics unavailable")
-
-    monkeypatch.setenv("ETA_INTERVAL_MODEL_DIR", str(tmp_path))
-    monkeypatch.setattr(batch_eta, "fit_accept_intervals", lambda *args, **kwargs: (TestModel(), evaluation))
-    monkeypatch.setattr(serving, "write_mysql", fail_write)
-
-    with pytest.raises(RuntimeError, match="interval metrics unavailable"):
-        batch_eta.publish_eta_intervals(local_spark, evaluation, evaluation, 42, "failed-run", 360.)
-    assert not list(tmp_path.iterdir())
+    assert (
+        overview.total_orders,
+        overview.avg_delivery_minutes,
+        overview.late_rate,
+    ) == (2, 50.0, 0.5)
+    assert serving["agg_region_summary"].first().over_threshold == 1

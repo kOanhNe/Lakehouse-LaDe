@@ -1,4 +1,4 @@
-name: lade-v3-local
+name: yantai-tlcn
 x-store: &store
   MINIO_ENDPOINT: http://minio:9000
   AWS_DEFAULT_REGION: us-east-1
@@ -13,7 +13,8 @@ x-store: &store
 services:
   minio:
     image: scnd/minio-mirror:RELEASE.2025-09-07T16-13-09Z
-    command: server /data
+    command: server /data --console-address ":9001"
+    ports: ["127.0.0.1:${MINIO_PORT:-19001}:9001"]
     environment:
       MINIO_ROOT_USER: ${STORE_USER:?}
       MINIO_ROOT_PASSWORD: ${STORE_PASSWORD:?}
@@ -36,13 +37,14 @@ services:
     command:
       - |
         mc alias set local http://minio:9000 "$$ADMIN" "$$PASSWORD" >/dev/null
-        mc mb --ignore-existing local/lade
+        mc mb --ignore-existing local/yantai-tlcn
         mc admin user info local "$$VIEWER" >/dev/null 2>&1 || mc admin user add local "$$VIEWER" "$$VIEW_SECRET" >/dev/null
         mc admin policy create local dashboard-read /viewer.json >/dev/null
         mc admin policy attach local dashboard-read --user "$$VIEWER" >/dev/null
   batch:
     profiles: [compute]
-    image: lade-v3-batch
+    image: yantai-tlcn:1
+    build: .
     healthcheck: {disable: true}
     depends_on:
       init: {condition: service_completed_successfully}
@@ -50,42 +52,69 @@ services:
     entrypoint: ["python","-m","pipeline.publish"]
     environment:
       <<: *store
-      PYTHONPATH: /work:/work/src:/work/dashboard:/usr/local/spark/python:/usr/local/spark/python/lib/py4j-0.10.9.7-src.zip
+      PYTHONPATH: /work:/work/src:/work/dashboard:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
       MINIO_ACCESS_KEY: ${STORE_USER}
       MINIO_SECRET_KEY: ${STORE_PASSWORD}
       SPARK_SHUFFLE_PARTITIONS: "4"
+      PREFECT_API_URL: ${PREFECT_API_URL:-}
       PREFECT_SERVER_EPHEMERAL_STARTUP_TIMEOUT_SECONDS: "180"
       PREFECT_SERVER_ANALYTICS_ENABLED: "false"
-      PYSPARK_SUBMIT_ARGS: --master local[2] --driver-memory 1900m --conf spark.driver.extraClassPath=/jars/* --conf spark.sql.shuffle.partitions=4 --conf spark.ui.enabled=false --conf spark.sql.execution.arrow.pyspark.enabled=true pyspark-shell
+      PYSPARK_SUBMIT_ARGS: --master local[2] --driver-memory 1900m --conf spark.driver.extraClassPath=/jars/* --conf spark.driver.extraJavaOptions=-XX:ActiveProcessorCount=3 --conf spark.sql.shuffle.partitions=4 --conf spark.ui.enabled=false --conf spark.sql.execution.arrow.pyspark.enabled=true pyspark-shell
     volumes:
       - ./src:/work/src:ro
       - ./config:/work/config:ro
       - ./pipeline:/work/pipeline:ro
       - ./dashboard:/work/dashboard:ro
       - ./scripts:/work/scripts:ro
+      - ./pytest.ini:/work/pytest.ini:ro
       - ./tests:/work/tests:ro
-      - ./debug-logs/v3-jars:/jars:ro
+      - ./.deps:/jars:ro
       - ./data/delivery_yt.csv:/input/delivery_yt.csv:ro
-      - ./reports/tlcn-runs/p50:/input/p50:ro
-      - ./reports/tlcn/dashboard-v2/data:/input/verified:ro
-      - ./reports/tlcn/migration-minio-deltars/V3-20261221:/audit
-      - lock:/home/jovyan/work/lock
+      - ./artifacts:/artifacts
+      - ./.runtime:/runtime:ro
+      - lock:/lock
   dashboard:
-    image: lade-v3-readonly
+    image: yantai-tlcn:1
+    build: .
     depends_on:
       init: {condition: service_completed_successfully}
     working_dir: /work/dashboard
-    command: ["streamlit","run","v3.py","--server.address=0.0.0.0","--browser.gatherUsageStats=false"]
+    command: ["streamlit","run","app.py","--server.address=0.0.0.0","--browser.gatherUsageStats=false"]
     environment:
       <<: *store
       MINIO_ACCESS_KEY: ${VIEW_USER}
       MINIO_SECRET_KEY: ${VIEW_PASSWORD}
-    ports: ["127.0.0.1:${UI_PORT:-8501}:8501"]
+    ports: ["127.0.0.1:${UI_PORT:-18511}:8501"]
     volumes:
       - ./dashboard:/work/dashboard:ro
       - ./src/eta:/work/src/eta:ro
       - ./src/lakehouse:/work/src/lakehouse:ro
       - ./config:/work/config:ro
+  lab:
+    image: yantai-tlcn:1
+    profiles: [tools]
+    working_dir: /work/notebooks
+    command: ["jupyter","lab","--ip=0.0.0.0","--no-browser","--allow-root"]
+    environment:
+      <<: *store
+      MINIO_ACCESS_KEY: ${VIEW_USER}
+      MINIO_SECRET_KEY: ${VIEW_PASSWORD}
+    ports: ["127.0.0.1:${LAB_PORT:-18888}:8888"]
+    volumes:
+      - ./dashboard:/work/dashboard:ro
+      - ./src:/work/src:ro
+      - ./config:/work/config:ro
+      - ./notebooks:/work/notebooks:ro
+  prefect:
+    image: yantai-tlcn:1
+    profiles: [tools]
+    command: ["prefect","server","start","--host","0.0.0.0"]
+    environment:
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+      PREFECT_UI_API_URL: http://127.0.0.1:${PREFECT_PORT:-14200}/api
+    ports: ["127.0.0.1:${PREFECT_PORT:-14200}:4200"]
+    volumes: [prefect:/root/.prefect]
 volumes:
+  prefect:
   objects:
   lock:
