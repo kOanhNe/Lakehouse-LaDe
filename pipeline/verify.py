@@ -84,7 +84,7 @@ def fields(fact, src, dims):
 
 
 def check_aggregates(get, fact, current, late):
-    fact["accept_hour"] = fact.accept_hour_key
+    fact["accept_hour"] = fact.accept_ts.dt.hour
     fact["bucket"] = (
         pd.cut(
             fact.delivery_minutes,
