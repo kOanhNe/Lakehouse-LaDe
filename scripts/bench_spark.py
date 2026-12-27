@@ -27,7 +27,8 @@ def pandas_run(path, stage):
 
 def spark_run(path, stage, spark):
     import pyspark.sql.functions as F
-    from lakehouse.common import courier_history, parse_timestamp
+    from lakehouse.common import parse_timestamp
+    from lakehouse.dimensions import courier_history
 
     raw = stage("read", lambda: spark.read.csv(str(path.resolve()), header=True, mode="FAILFAST"))
     parsed = stage("parse", lambda: raw.withColumn("accept_ts", parse_timestamp("accept_time"))

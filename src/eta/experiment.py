@@ -17,21 +17,18 @@ import numpy as np
 import pandas as pd
 import psutil
 import yaml
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import ParameterSampler
 from threadpoolctl import threadpool_limits
 
 from .artifacts import (
-    design, digest, fit_linear, fit_median, forecast_interval, infer, inputs, predict_median,
-    save_forest, write_json,
+    digest, fit_median, forecast_interval, infer, inputs, predict_median,
+    write_json,
 )
 from .dataset import FEATURES, TARGET, build_acceptance_spine, fixed_acceptance_windows, parse_lade_frame
 from .intervals import QUANTILE_LEVELS, EtaIntervalCalibration
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "config/eta.yaml"
-METHODS = {"median": "Historical Median", "linear": "Linear Regression", "forest": "Random Forest",
-           "lightgbm": "LightGBM", "quantile_raw": "LightGBM", "quantile": "LightGBM"}
+METHODS = {"median": "Historical Median", "quantile": "LightGBM Quantile"}
 BASE = ["accept_hour", "candidate_region_id", "candidate_aoi_type", "accept_to_stop_km"]
 ABLATION = {"q4": BASE, "q6": BASE + ["pending_order_count", "courier_avg_min"]}
 
@@ -85,39 +82,12 @@ def priority(stats, name):
     return stats["mae"], -stats["acc30_pct"], name
 
 
-def train_booster(x, y, vx, vy, seed, params, quantile=None):
-    custom = dict(objective="regression", metric="l1", deterministic=True, force_row_wise=True,
-                  n_jobs=1, verbosity=-1)
-    if quantile is not None:
-        custom.update(objective="quantile", alpha=quantile)
-    custom.update(params)
+def train_booster(x, y, vx, vy, seed, params, quantile):
+    custom = dict(params, objective="quantile", alpha=quantile)
     learner = lgb.LGBMRegressor(random_state=seed, bagging_seed=seed, feature_fraction_seed=seed,
                                 data_random_seed=seed, **custom)
     learner.fit(x, y, eval_set=[(vx, vy)], callbacks=[lgb.early_stopping(100, verbose=False)])
     return learner.booster_
-
-
-def tune(name, x, y, vx, vy, config, jobs, record):
-    spec = config[name]
-    seed = config["seed"]
-    trials = ParameterSampler(spec["space"], n_iter=spec["trials"], random_state=seed)
-    best = None
-    for i, params in enumerate(trials):
-        with Measure() as timer:
-            if name == "forest":
-                estimator = RandomForestRegressor(random_state=seed, n_jobs=jobs, **params).fit(x, y)
-            else:
-                estimator = train_booster(x, y, vx, vy, seed, params)
-        prediction = estimator.predict(vx) if name == "forest" else estimator.predict(vx, num_threads=1)
-        metrics = scores(vy, np.maximum(0, prediction))
-        stats = dict(configuration=name, trial=i, seed=seed, parameters=params,
-                     trees=len(estimator.estimators_) if name == "forest" else estimator.num_trees(),
-                     train_s=timer.seconds, peak_rss_mb=timer.peak, **metrics)
-        record.append(stats)
-        if best is None or priority(metrics, i) < priority(best[1], best[1]["trial"]):
-            best = estimator, stats
-        print(name, i + 1, "validation MAE", round(metrics["mae"], 5), flush=True)
-    return best
 
 
 def fit_quantiles(x, y, vx, vy, config, dest):
@@ -166,7 +136,6 @@ def run_fold(queries, labels, output, config, fold, *, ablation=None):
         raise FileExistsError("Choose an empty output directory")
     physical = psutil.virtual_memory()
     cpu = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
-    jobs = min(cpu, 2 if physical.available > (2 << 30) else 1)
     features = ABLATION[ablation] if ablation else config["features"]
     (fit, val, cal, candidates), cuts = partition(queries, labels, config["starts"][fold])
     metadata = {
@@ -181,8 +150,7 @@ def run_fold(queries, labels, output, config, fold, *, ablation=None):
         "environment": {"platform": platform.platform(), "python": platform.python_version(),
                         **{p: importlib.metadata.version(p) for p in
                            ("numpy", "pandas", "scipy", "lightgbm", "scikit-learn", "psutil", "PyYAML")}},
-        "resources": {"cpus": cpu, "total_bytes": physical.total, "available_bytes": physical.available,
-                      "forest_jobs": jobs},
+        "resources": {"cpus": cpu, "total_bytes": physical.total, "available_bytes": physical.available},
     }
     print(fold, ablation, metadata["rows"], metadata["resources"], flush=True)
     with threadpool_limits(limits=1):
@@ -194,7 +162,7 @@ def fit_compare(fit, val, cal, candidates, labels, meta, dest, ablation):
     config = meta["settings"]
     x, vx, cx, sx = (inputs(part, features, meta["medians"]) for part in (fit, val, cal, candidates))
     y, vy = fit[TARGET], val[TARGET]
-    val_predictions, predictions, costs, importance, trials = {}, {}, {}, [], []
+    val_predictions, predictions, costs, importance = {}, {}, {}, []
 
     def register(name, validation, predict, train_s, peak, files):
         val_predictions[name] = np.maximum(0, validation)
@@ -209,35 +177,11 @@ def fit_compare(fit, val, cal, candidates, labels, meta, dest, ablation):
         write_json(dest / "median.json", median)
         register("median", predict_median(vx, median), lambda: predict_median(sx, median),
                  timer.seconds, timer.peak, ["median.json"])
-        with Measure() as timer:
-            linear = fit_linear(x, y)
-        write_json(dest / "linear.json", linear)
-        meta["linear"] = linear
-        coef = np.asarray(linear["coef"])
-        register("linear", design(vx) @ coef, lambda: design(sx) @ coef,
-                 timer.seconds, timer.peak, ["linear.json"])
-        rf, meta["forest"] = tune("forest", x, y, vx, vy, config, meta["resources"]["forest_jobs"], trials)
-        save_forest(rf, dest / "forest.npz")
-        register("forest", rf.predict(vx), lambda: rf.predict(sx),
-                 meta["forest"]["train_s"], meta["forest"]["peak_rss_mb"], ["forest.npz"])
-        importance.extend(dict(configuration="forest", feature=f, importance=float(v))
-                          for f, v in zip(features, rf.feature_importances_))
-        del rf
-        l2, meta["lightgbm"] = tune("lightgbm", x, y, vx, vy, config, 1, trials)
-        l2.save_model(str(dest / "lightgbm.txt"))
-        register("lightgbm", l2.predict(vx, num_threads=1), lambda: l2.predict(sx, num_threads=1),
-                 meta["lightgbm"]["train_s"], meta["lightgbm"]["peak_rss_mb"], ["lightgbm.txt"])
-        importance.extend(dict(configuration="lightgbm", feature=f, importance=float(v))
-                          for f, v in zip(features, l2.feature_importance(importance_type="gain")))
-        write_json(dest / "trials.json", trials)
 
     boosters, times = fit_quantiles(x, y, vx, vy, config, dest)
     meta["quantiles"] = times
     vq = quantiles(boosters, vx)
     val_predictions["quantile"] = np.median(np.maximum(vq, 0), axis=1)
-    if not ablation:
-        register("quantile_raw", vq[:, 1], lambda: boosters[1].predict(sx, num_threads=1),
-                 times["p50"]["train_s"], times["p50"]["peak_rss_mb"], ["p50.txt"])
 
     # Freeze the point winner before any calibration or evaluation labels are read.
     validation = {name: scores(vy, pred) for name, pred in val_predictions.items()}
@@ -257,7 +201,7 @@ def fit_compare(fit, val, cal, candidates, labels, meta, dest, ablation):
                       for f, v in zip(features, boosters[1].feature_importance(importance_type="gain")))
     pd.DataFrame(importance).to_csv(dest / "importance.csv", index=False)
     meta["models"] = {f.name: digest(f) for f in sorted(dest.iterdir())
-                      if f.suffix in (".txt", ".npz") or f.name in ("median.json", "linear.json")}
+                      if f.suffix == ".txt" or f.name == "median.json"}
     state = candidates[["order_id", "query_ts", "courier_id", *features]]
     state.to_csv(dest / "state.csv", index=False)
     record_scores(state, labels, predictions, interval, q, meta, dest, costs)

@@ -53,7 +53,7 @@ def evaluation(m, frame):
                      "Huấn luyện (s)", "Suy luận (s)", "MiB"]
     st.dataframe(shown.round(4), hide_index=True, width="stretch")
     st.caption("Sai số theo phút. Thời gian suy luận tính trên toàn bộ ứng viên của lượt chạy. "
-               "Các biến thể LightGBM dùng cùng họ thuật toán.")
+               "Dự báo phân vị lấy giá trị giữa sau khi chặn âm và sắp thứ tự.")
     choices = table.configuration.tolist()
     key = st.selectbox("Xem chi tiết", choices, index=choices.index(m["ml"]["winner"]), format_func=METHODS.get)
     subset = rows[rows.configuration.eq(key)]
@@ -71,7 +71,7 @@ def evaluation(m, frame):
         label = "Giảm độ hỗn tạp" if key == "forest" else "Tổng gain"
         chart(px.bar(rank, y="feature", x="importance", orientation="h", color_discrete_sequence=["#007c78"],
                      labels={"feature": "", "importance": label}))
-        st.caption("Mức quan trọng trong từng mô hình cây. Với phân vị, hiển thị cây P50. "
+        st.caption("Với LightGBM phân vị, gain chỉ mô tả bộ cây P50 trước khi sắp thứ tự. "
                    "Không suy ra quan hệ nhân quả hoặc so sánh trực tiếp hai thang đo.")
 
 
@@ -129,4 +129,3 @@ def predict(m, frame):
     elif st.checkbox("Hiện thời lượng thực và sai số", key=f"actual_{identity}_{key}"):
         actual = float(saved.at[key, "actual_minutes"])
         st.write(f"Thực tế **{actual:.1f} phút** · Sai số tuyệt đối **{abs(point - actual):.2f} phút**.")
-

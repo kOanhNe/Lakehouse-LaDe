@@ -26,7 +26,7 @@ Các thời gian nguồn dạng `MM-dd HH:mm:ss` được ghép với năm 2022,
 
 ## 2. Silver và Rejected
 
-`src/lakehouse/etl.py` và `src/lakehouse/common.py` chia Bronze theo từng mã đơn. Silver giữ dòng có hai mốc hợp lệ và số phút dương. Rejected lưu cả dòng và lý do. Hai tập phải rời nhau và khi hợp lại phải trùng toàn bộ khóa Bronze.
+`src/lakehouse/silver.py` và `src/lakehouse/common.py` chia Bronze theo từng mã đơn. Silver giữ dòng có hai mốc hợp lệ và số phút dương. Rejected lưu cả dòng và lý do. Hai tập phải rời nhau và khi hợp lại phải trùng toàn bộ khóa Bronze.
 
 | Trường | Kiểu, đơn vị | Quy tắc |
 |---|---|---|
@@ -110,7 +110,7 @@ Khi truy ngược một nhóm, dùng `fact` trong cùng phiên và lọc đúng 
 | 20 | `courier_recent_avg_min` | Số phút trung bình của D cùng nhân viên trong 7 ngày |
 | 21 | `courier_recent_gap_avg_min` | Khoảng cách thời gian trung bình giữa hai lần giao D kế tiếp trong cùng ngày giao của nhân viên, tính theo lần giao sau trong 7 ngày. Bỏ khoảng trống đầu ngày |
 
-Khi không có lịch sử, số đếm bằng 0, trung bình chưa xác định và khoảng cách thiếu được giữ trống trước xử lý. Ma trận đầu vào dùng `float64` và trung vị từng cột học riêng từ tập fit. `candidate_aoi_type` và `candidate_region_id` là mã số. Hệ số của chúng trong hồi quy tuyến tính không có ý nghĩa thứ bậc địa lý tự nhiên.
+Khi không có lịch sử, số đếm bằng 0, trung bình chưa xác định và khoảng cách thiếu được giữ trống trước xử lý. Ma trận đầu vào dùng `float64` và trung vị từng cột học riêng từ tập fit. `candidate_aoi_type` và `candidate_region_id` là mã số. Các mã này không biểu thị thứ bậc địa lý.
 
 ## 6. Dự báo, chất lượng mô hình và chi phí
 
@@ -118,24 +118,20 @@ Khi không có lịch sử, số đếm bằng 0, trung bình chưa xác định
 |---|---|
 | `predictions` | Một hàng mỗi `experiment_id`, `fold`, `seed`, `configuration`, `order_id`. Ghi `algorithm`, `accept_ts`, `predicted_minutes`, `actual_minutes`, `absolute_error`, `evaluation_eligible`, `lower`, `upper` |
 | `metrics` | Một hàng mỗi cấu hình, kỳ, seed và lần thực nghiệm. Cột `n` đếm đơn có nhãn dương. Tất cả chỉ số chất lượng tính trên tập này |
-| `importance` | Một hàng mỗi cặp `configuration`, `feature` trong lần chạy. `importance` của Random Forest là mức giảm độ bất thuần chuẩn hóa. LightGBM dùng tổng gain, biến thể phân vị dùng cây P50. Không so trực tiếp trị tuyệt đối giữa hai thang đo |
+| `importance` | Tổng gain của từng biến trong bộ cây P50 trước khi sắp xếp. Chỉ mô tả mô hình, chưa cho biết tác động nhân quả |
 
 Bốn bảng `state`, `predictions`, `metrics`, `importance` thêm `run_id`, `model_sha256` là hash của **summary.json** và `scope` bằng `historical_development`. `summary.json` chứa hash riêng từng tệp mô hình. Truy vết phiên bản cần cả mã lượt chạy, mã thực nghiệm lẫn cấu hình.
 
 | Cấu hình | Ý nghĩa |
 |---|---|
 | `median` | Trung vị lịch sử theo vùng và nhóm 4 giờ nhận. Nhóm dưới 30 mẫu fit dùng trung vị toàn tập fit |
-| `linear` | Hồi quy tuyến tính bình phương tối thiểu có hệ số chặn |
-| `forest` | Random Forest Regressor |
-| `lightgbm` | LightGBM Regression với mục tiêu bình phương sai số |
-| `quantile_raw` | Đầu ra P50 riêng đã chặn âm ở 0. Các giá trị trước chặn nằm trong `quantiles.csv` của thực nghiệm |
 | `quantile` | Giá trị giữa sau chặn âm, sắp thứ tự ba dự báo P10/P50/P90. Hai biên `lower`, `upper` tính bằng phút sau hiệu chỉnh trên tập riêng, mục tiêu bao phủ 80% |
 
 **Quy tắc F3.** Học trên đơn nhận và giao trước 30/08/2022. Chọn cấu hình theo lượt nhận từ 30/08 đến 05/09 và có nhãn trước 06/09. Hiệu chỉnh trên lượt nhận từ 06/09 đến 12/09 và có nhãn trước 13/09. Dự báo lượt nhận từ 13/09 đến hết 24/09 rồi ghép nhãn dương, kể cả nhãn xuất hiện sau cửa sổ. Đây là tập phát triển lịch sử. Các mốc cụ thể của những kỳ khác nằm trong `config/eta.yaml`.
 
 **Đọc chỉ số.** Đặt e bằng sai số tuyệt đối theo phút. `mae` là trung bình e, `rmse` là căn bậc hai của trung bình e², `medae` là trung vị e. `acc30_pct`, `acc60_pct` là tỷ lệ phần trăm với e ≤ 30, e ≤ 60. `coverage_pct` tính tỷ lệ nhãn nằm giữa hai biên, kể cả biên. `width_min` là bề rộng trung bình theo phút. `crossing_raw_pct` đo tỷ lệ đơn có cặp phân vị liền kề bị đảo trước xử lý và `crossing_ordered_pct` đo lại sau sắp xếp.
 
-`train_s` và `infer_s` là thời gian theo đồng hồ, tính bằng giây. Với cây được chọn qua khảo sát, thời gian huấn luyện trong `metrics` chỉ ghi lần fit đã chọn. Đọc thêm `trials.json` để biết chi phí các lần thử. `model_bytes` là tổng số byte các tệp mô hình tương ứng. `peak_rss_mb` thực tế dùng MiB (2²⁰ byte), lấy mẫu bộ nhớ thường trú của cả tiến trình khoảng 25 ms một lần. Phép đo bao gồm dữ liệu dùng chung và có thể bỏ sót đỉnh ngắn. Xem `src/eta/experiment.py`, `src/eta/artifacts.py`, `src/eta/intervals.py` và `scripts/ml_verify.py`.
+`train_s` và `infer_s` là thời gian theo đồng hồ, tính bằng giây. Thời gian học phân vị gồm cả ba bộ cây và bước hiệu chỉnh. `model_bytes` là tổng số byte các tệp mô hình tương ứng. `peak_rss_mb` thực tế dùng MiB (2²⁰ byte), lấy mẫu bộ nhớ thường trú của cả tiến trình khoảng 25 ms một lần. Phép đo bao gồm dữ liệu dùng chung và có thể bỏ sót đỉnh ngắn. Xem `src/eta/experiment.py`, `src/eta/artifacts.py`, `src/eta/intervals.py` và `scripts/ml_verify.py`.
 
 ## 7. Định danh và phạm vi kiểm tra
 

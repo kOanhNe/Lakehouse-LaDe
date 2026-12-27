@@ -9,7 +9,7 @@ import pandas as pd
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = {"median", "linear", "forest", "lightgbm", "quantile_raw", "quantile"}
+NAMES = {"median", "quantile"}
 
 
 def require(condition, message):

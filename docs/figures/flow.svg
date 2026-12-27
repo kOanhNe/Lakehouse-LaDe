@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="510" viewBox="0 0 1080 510" font-family="Arial, sans-serif"><defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#325775"/></marker></defs><rect width="100%" height="100%" fill="white"/>
+<rect x="10" y="10" width="508" height="88" rx="12" fill="#fff3e7" stroke="#ac470e" stroke-width="2"/>
+<text x="25" y="44" fill="#ac470e" font-size="25" font-weight="700">1   Bronze</text>
+<text x="25" y="77" fill="#17344e" font-size="21" font-weight="400">Xác minh và nạp CSV</text>
+<path d="M518 54H556" fill="none" stroke="#325775" stroke-width="3" stroke-dasharray="none" marker-end="url(#arr)"/>
+<rect x="560" y="10" width="508" height="88" rx="12" fill="#eaf3ff" stroke="#305a84" stroke-width="2"/>
+<text x="575" y="44" fill="#305a84" font-size="25" font-weight="700">2   Silver</text>
+<text x="575" y="77" fill="#17344e" font-size="21" font-weight="400">Tách đơn và đối soát</text>
+<path d="M818 98v18H260v15" fill="none" stroke="#325775" stroke-width="3" stroke-dasharray="none" marker-end="url(#arr)"/>
+<rect x="10" y="135" width="508" height="88" rx="12" fill="#fff8df" stroke="#87600a" stroke-width="2"/>
+<text x="25" y="169" fill="#87600a" font-size="25" font-weight="700">3   Gold Star Schema</text>
+<text x="25" y="202" fill="#17344e" font-size="21" font-weight="400">Tạo chiều và Fact</text>
+<path d="M518 179H556" fill="none" stroke="#325775" stroke-width="3" stroke-dasharray="none" marker-end="url(#arr)"/>
+<rect x="560" y="135" width="508" height="88" rx="12" fill="#fff8df" stroke="#87600a" stroke-width="2"/>
+<text x="575" y="169" fill="#87600a" font-size="25" font-weight="700">4   Gold Aggregates</text>
+<text x="575" y="202" fill="#17344e" font-size="21" font-weight="400">Lập 10 bảng chỉ số</text>
+<path d="M818 223v18H260v15" fill="none" stroke="#325775" stroke-width="3" stroke-dasharray="none" marker-end="url(#arr)"/>
+<rect x="10" y="260" width="508" height="88" rx="12" fill="#e8f7f2" stroke="#006c61" stroke-width="2"/>
+<text x="25" y="294" fill="#006c61" font-size="25" font-weight="700">5   Timeline</text>
+<text x="25" y="327" fill="#17344e" font-size="21" font-weight="400">Lưu replay từ Bronze</text>
+<path d="M518 304H556" fill="none" stroke="#325775" stroke-width="3" stroke-dasharray="none" marker-end="url(#arr)"/>
+<rect x="560" y="260" width="508" height="88" rx="12" fill="#e8f7f2" stroke="#006c61" stroke-width="2"/>
+<text x="575" y="294" fill="#006c61" font-size="25" font-weight="700">6   Training</text>
+<text x="575" y="327" fill="#17344e" font-size="21" font-weight="400">Học F3 từ Bronze</text>
+<path d="M818 348v18H260v15" fill="none" stroke="#325775" stroke-width="3" stroke-dasharray="none" marker-end="url(#arr)"/>
+<rect x="10" y="385" width="508" height="88" rx="12" fill="#eaf3ff" stroke="#305a84" stroke-width="2"/>
+<text x="25" y="419" fill="#305a84" font-size="25" font-weight="700">7   Validate</text>
+<text x="25" y="452" fill="#17344e" font-size="21" font-weight="400">Đọc lại 24 bảng</text>
+<path d="M518 429H556" fill="none" stroke="#325775" stroke-width="3" stroke-dasharray="none" marker-end="url(#arr)"/>
+<rect x="560" y="385" width="508" height="88" rx="12" fill="#e8f7f2" stroke="#006c61" stroke-width="2"/>
+<text x="575" y="419" fill="#006c61" font-size="25" font-weight="700">8   Publish</text>
+<text x="575" y="452" fill="#17344e" font-size="21" font-weight="400">Cập nhật latest.json</text>
+</svg>

@@ -16,8 +16,8 @@ def test_rejected_and_missing_do_not_reach_fact():
 
 @pytest.mark.parametrize("second", [["a", "c"], ["b", "b"]])
 def test_cannot_compare_different_orders_or_repeated_keys(second):
-    metrics = pd.DataFrame(dict(experiment_id="v", configuration=["median", "forest"], n=2))
-    predictions = pd.DataFrame(dict(experiment_id="v", configuration=["median"]*2 + ["forest"]*2,
+    metrics = pd.DataFrame(dict(experiment_id="v", configuration=["median", "quantile"], n=2))
+    predictions = pd.DataFrame(dict(experiment_id="v", configuration=["median"]*2 + ["quantile"]*2,
         evaluation_eligible=True, order_id=["a", "b"] + second, actual_minutes=[60, 180, 60, 180]))
     with pytest.raises(ValueError):
         same_cohort(metrics, predictions, "v")

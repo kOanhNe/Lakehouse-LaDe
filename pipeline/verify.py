@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 from dashboard.delta_reader import AGG, client, load, read, require, sha, validate
 from lakehouse.config import SOURCE_COLUMNS
-from pipeline.checks import activity, derive, fixed_sample, ml_checks
+from pipeline.checks import activity, derive, ml_checks
+from pipeline.yantai import fixed_sample, region_controls
 from decimal import Decimal, ROUND_HALF_UP
 
 
@@ -262,15 +263,7 @@ def verify(m: dict) -> dict:
         days=days,
     )
     details = {"rejects": rejected.reject_reason.value_counts().to_dict()}
-    for label, limit in [("eligible", 0), ("over", m["threshold"])]:
-        sets = [
-            set(d.index[(d.region_id == 111) & (d.delivery_minutes > limit)])
-            for d in (fact, source)
-        ]
-        require(sets[0] == sets[1], "region111")
-        details[label] = dict(
-            count=len(sets[0]), sha256=sha(chr(10).join(sorted(sets[0])).encode())
-        )
+    details.update(region_controls(fact, source, m["threshold"]))
     del fact
     details["aggregates"] = check_aggregates(get, ref, current, m["threshold"])
     require(details["aggregates"]["agg_daily_balance"] == days, "date coverage")

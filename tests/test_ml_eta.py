@@ -73,8 +73,6 @@ def test_rejects_unverified_bronze_and_nonempty_output(tmp_path):
 
 def test_training_tiny_fixture_and_safe_reload(tmp_path, monkeypatch):
     config = settings()
-    config["forest"] = {"trials": 1, "space": {"n_estimators": [3], "max_depth": [3]}}
-    config["lightgbm"] = {"trials": 1, "space": {"n_estimators": [4]}}
     config["quantile"]["n_estimators"] = 4
     accepted = pd.date_range("2022-08-01", "2022-09-16", freq="4h")
     q = pd.DataFrame(np.random.default_rng(8).normal(size=(len(accepted), 21)), columns=FEATURES)
@@ -88,21 +86,19 @@ def test_training_tiny_fixture_and_safe_reload(tmp_path, monkeypatch):
     l[TARGET] = np.arange(len(q)) % 27 + 10.
     l["delivery_ts"] = l.query_ts + pd.to_timedelta(l[TARGET], unit="min")
     meta = run_fold(q, l.iloc[:-1], tmp_path, config, "F3")
-    assert set(meta["validation"]) == {"median", "forest", "linear", "lightgbm", "quantile", "quantile_raw"}
+    assert set(meta["validation"]) == {"median", "quantile"}
     assert min(meta["validation"], key=lambda k: priority(meta["validation"][k], k)) == meta["winner"]
-    assert len(json.loads((tmp_path / "trials.json").read_text())) == 2
+    assert set(meta["models"]) == {"median.json", "p10.txt", "p50.txt", "p90.txt"}
     raw = q.rename(columns={"query_ts": "accept_ts"}).copy()
     raw["actual_minutes"] = raw.order_id.map(l.iloc[:-1][TARGET])
     assert len(audit(tmp_path, raw, config)) == meta["rows"]["evaluation"]
     import lightgbm
-    from sklearn.ensemble import RandomForestRegressor
 
     def forbidden(*args, **kwargs):
         raise AssertionError("No training during inference")
 
     monkeypatch.setattr(lightgbm, "train", forbidden)
     monkeypatch.setattr(lightgbm.LGBMModel, "fit", forbidden)
-    monkeypatch.setattr(RandomForestRegressor, "fit", forbidden)
     one = events().iloc[[4]]
     peer = one.assign(order_id="peer", region_id=146)
     future = one.assign(order_id="future", accept_ts=one.accept_ts + pd.Timedelta(hours=3))
@@ -119,6 +115,6 @@ def test_training_tiny_fixture_and_safe_reload(tmp_path, monkeypatch):
     scored = infer(tmp_path, q.tail(2)[FEATURES[::-1]])
     assert scored.index.equals(q.tail(2).index)
     assert (scored.lower <= scored["quantile"]).all() and (scored["quantile"] <= scored.upper).all()
-    (tmp_path / "forest.npz").write_bytes(b"unexpected")
+    (tmp_path / "p50.txt").write_bytes(b"unexpected")
     with pytest.raises(ValueError, match="checksum"):
         infer(tmp_path, q.tail(1))

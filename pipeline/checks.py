@@ -2,7 +2,6 @@
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import json
 
 import numpy as np
 import pandas as pd
@@ -90,14 +89,9 @@ def ml_checks(m, get, s3, source):
     with TemporaryDirectory() as folder:
         download_models(s3, m, Path(folder))
         predicted = infer(Path(folder), state.reset_index()).set_axis(state.index)
-    configurations = {
-        "linear",
-        "median",
-        "forest",
-        "lightgbm",
-        "quantile",
-        "quantile_raw",
-    }
+    configurations = {"median", "quantile"}
+    if m["schema_version"] == 2:
+        configurations.update({"linear", "forest", "lightgbm", "quantile_raw"})
     require(
         set(predictions.configuration) == set(metrics.index) == configurations,
         "configuration",
@@ -116,6 +110,12 @@ def ml_checks(m, get, s3, source):
         np.testing.assert_allclose(
             p.actual_minutes[valid], cohort.delivery_minutes[valid]
         )
+        require(p.loc[~valid, ["actual_minutes", "absolute_error"]].isna().all().all(), "unscored labels")
+        require(metrics.at[key, "n"] == int(valid.sum()), "evaluation size")
+        if key == "quantile":
+            for bound in ("lower", "upper"):
+                np.testing.assert_allclose(predicted[bound], p[bound], atol=1e-8, rtol=0)
+            require((p.lower.le(p.predicted_minutes) & p.upper.ge(p.predicted_minutes)).all(), "interval")
         e = (p.predicted_minutes[valid] - cohort.delivery_minutes[valid]).abs()
         np.testing.assert_allclose(p.absolute_error[valid], e, atol=1e-8, rtol=0)
         for metric, value in dict(
@@ -131,8 +131,3 @@ def ml_checks(m, get, s3, source):
     return dict(
         features=len(FEATURES), candidates=len(cohort), evaluation=int(valid.sum())
     )
-
-
-def fixed_sample(observed):
-    expected = json.loads(Path("config/regression.json").read_bytes())
-    require(observed == expected, "Regression mismatch: " + str(observed))

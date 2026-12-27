@@ -15,13 +15,13 @@ $env:OMP_NUM_THREADS = "1"
 $run = "runs/eta-" + (Get-Date -Format yyyyMMdd-HHmmss)
 .venv/Scripts/python.exe -m scripts.ml_run --output $run --ablate
 .venv/Scripts/python.exe -m scripts.ml_verify --output $run
-.venv/Scripts/python.exe -m scripts.ml_charts --output $run --shap
+.venv/Scripts/python.exe -m scripts.ml_charts --output $run
 .venv/Scripts/python.exe -m pytest tests/test_ml_eta.py -q
 ~~~
 
 Để kiểm tra riêng F3, thêm `--folds F3` và bỏ `--ablate` ở lệnh huấn luyện, thêm `--folders F3` ở lệnh kiểm. Để bổ sung các kỳ còn thiếu sau khi đã xong F3, giữ `$run` rồi chạy `.venv/Scripts/python.exe -m scripts.ml_run --output $run --folds F1 F2 F4 --ablate`. Trình huấn luyện từ chối thư mục kỳ đã có tệp. Nếu một kỳ bị gián đoạn, giữ bản dở riêng rồi chạy lại kỳ đó trong thư mục trống. Script kiểm độc lập sinh `pooled.csv` và `ablation.csv` ở chế độ tạo mới khi có đủ kỳ.
 
-`config/eta.yaml` ghi SHA-256 nguồn, mốc thời gian, thứ tự đặc trưng, seed và ngân sách tìm kiếm. Toàn bộ đường chạy sử dụng nguồn `data/delivery_yt.csv` cùng mã và cấu hình trong repo. Giữ thứ tự gốc của CSV khi chuyển Bronze sang pandas để các thuật toán sử dụng cùng thứ tự mẫu. Hai cách nạp dùng chung `parse_lade_frame` và `build_acceptance_spine`.
+`config/eta.yaml` ghi SHA-256 nguồn, mốc thời gian, thứ tự đặc trưng, seed và tham số phân vị. Toàn bộ đường chạy sử dụng nguồn `data/delivery_yt.csv` cùng mã và cấu hình trong repo. Giữ thứ tự gốc của CSV khi chuyển Bronze sang pandas để các thuật toán sử dụng cùng thứ tự mẫu. Hai cách nạp dùng chung `parse_lade_frame` và `build_acceptance_spine`.
 
 ## Quy tắc thời gian
 
@@ -60,17 +60,16 @@ Giả định các trường mô tả đơn có sẵn lúc nhận và sự kiệ
 
 ## So sánh và chọn cấu hình
 
-- Nhóm A gồm trung vị theo vùng đơn × khung 4 giờ (ít hơn 30 mẫu dùng trung vị chung của fit), Linear Regression qua bình phương tối thiểu có hệ số chặn, Random Forest Regressor và LightGBM Regression. Ba thuật toán ML tối ưu sai số bình phương trong nhóm này. Báo cáo lưu hạng ma trận thiết kế và số điều kiện theo giá trị kỳ dị. Tránh diễn giải hệ số như tác động nhân quả.
-- Nhóm B dùng lại LightGBM Regression và đối chiếu với LightGBM P50 trực tiếp cùng P50 sau khi chặn âm rồi sắp bộ P10/P50/P90. L2 được chọn tham số riêng. Vì vậy chênh lệch L2 với P50 còn chịu ảnh hưởng của cấu hình. Chênh lệch hai P50 đo trực tiếp ảnh hưởng của sắp xếp.
-- `ParameterSampler` lấy mẫu không hoàn lại với seed 42. Khảo sát 3 cấu hình rừng, mỗi cấu hình 32 cây, và 10 cấu hình LightGBM L2. Rừng dùng toàn bộ tập fit cho phép bootstrap theo thiết lập mặc định, tối đa hai luồng, hạ xuống một khi RAM khả dụng không quá 2 GiB. Giới hạn số cây và số lượt thử để phù hợp máy trình diễn. Tất cả tham số thử nằm trong `trials.json`. Chọn theo MAE validation nhỏ nhất, ưu tiên ACC@30 cao hơn khi bằng điểm rồi theo thứ tự lượt thử.
-- L2 dừng sớm theo L1 validation. Ba mô hình phân vị theo thiết kế lịch sử, tối đa 2.000 cây mỗi mô hình, dừng sớm sau 100 vòng theo mất mát phân vị trên validation. Chọn dự báo điểm theo MAE validation, sau đó ACC@30 và tên cấu hình nếu vẫn bằng điểm. Cố định trước khi đọc nhãn hiệu chỉnh và nhãn chấm. Chức năng dự báo khoảng luôn dùng ba phân vị. Phân biệt người thắng trên validation với thứ hạng hồi cứu trên F3 và các kỳ khác.
+- `median` dùng trung vị thời lượng theo vùng và khung 4 giờ. Nhóm ít hơn 30 quan sát dùng trung vị toàn tập học.
+- `quantile` dùng ba bộ cây P10/P50/P90. Chặn âm, sắp thứ tự và lấy giá trị giữa. Giữ dự đoán thô trong `quantiles.csv` để đo giao cắt.
+- Ba mô hình phân vị theo thiết kế lịch sử, tối đa 2.000 cây mỗi mô hình, dừng sớm sau 100 vòng theo mất mát phân vị trên validation. Chọn dự báo điểm theo MAE validation, sau đó ACC@30 và tên cấu hình nếu vẫn bằng điểm. Cố định trước khi đọc nhãn hiệu chỉnh và nhãn chấm. Chức năng dự báo khoảng luôn dùng ba phân vị. Phân biệt người thắng trên validation với thứ hạng hồi cứu trên F3 và các kỳ khác.
 - Với bộ sắp xếp L, M, U, tính phân vị thực nghiệm thứ ⌈0,8(n+1)⌉ của max(L−y, y−U) trên tập hiệu chỉnh làm độ lệch d. Cận dưới là min(M, max(0, L−d)), cận trên là max(M, U+d). Độ phủ là tỷ lệ nhãn rơi trong hai cận kể cả biên. Báo cáo tỷ lệ giao cắt trước và sau khi sắp xếp trên tập có nhãn. Mức danh nghĩa 80% có thể khác độ phủ đo được.
 - Kiểm tra 4/6/21 cột trên F3 giữ nguyên ba phân vị. Bốn cột gồm giờ nhận, vùng, loại AOI và khoảng cách GPS nhận đến đích. Sáu cột bổ sung số đơn đang chờ và lịch sử trung bình của nhân viên. Chỉ có thể diễn giải sự thay đổi chung của hai cột mới.
 
 ## Đọc kết quả
 
-Mỗi thư mục kỳ lưu `summary.json` với mã thí nghiệm, số dòng từng tập, SHA-256 mã và cấu hình, dấu vân tay tập huấn luyện, phiên bản môi trường, thông số hiệu chỉnh, thời gian và SHA-256 tệp mô hình. `state.csv` chứa khóa và đặc trưng tại lúc nhận. `predictions.csv` có một dòng cho mỗi cấu hình và mỗi lượt nhận, kể cả lượt không đủ điều kiện chấm. `quantiles.csv` lưu ba đầu ra gốc. `metrics.csv` ghi MAE, RMSE, trung vị sai số tuyệt đối, ACC@30 và ACC@60 (sai số tuyệt đối ≤ ngưỡng phút). `slices.csv` tách theo vùng, giờ nhận, giao qua ngày, thời lượng trên 24 giờ.
+Mỗi kỳ lưu metadata, điều kiện chia tập, seed, mã băm và số liệu trong `summary.json`. `median.json` và ba tệp `p10.txt`, `p50.txt`, `p90.txt` dùng để suy luận. `state.csv` lưu đặc trưng, `predictions.csv` lưu một dòng cho mỗi cặp đơn và phương pháp. `importance.csv` mô tả gain của cây P50. Mỗi lượt ablation rút gọn chỉ học ba phân vị.
 
-Thời gian huấn luyện trong `metrics.csv` tính cho lần fit được chọn, chưa bao gồm các lượt tìm kiếm khác. P50 sau xử lý gồm ba lần fit và hiệu chỉnh. Thời gian suy luận đo một lượt dự báo trên ma trận tất cả ứng viên đã điền thiếu trong bộ nhớ. Peak RSS lấy mẫu tiến trình khoảng 25 ms/lần, gồm dữ liệu dùng chung, có thể bỏ lỡ đỉnh ngắn. Kích thước mô hình tính theo byte của tệp tham số riêng, chưa gồm metadata chung. Các số đo chi phí phụ thuộc tải máy. `importance.csv` dùng mức giảm bất thuần chuẩn hóa của rừng và tổng gain của LightGBM, cột quantile phản ánh riêng bộ học P50. Không so sánh trực tiếp thang đo giữa các thuật toán.
+Chi phí LightGBM gồm ba lần học và bước hiệu chỉnh. Suy luận đo trên ma trận ứng viên đã điền thiếu trong bộ nhớ. Đỉnh RSS lấy mẫu tiến trình mỗi 25 ms, bao gồm dữ liệu dùng chung. Dung lượng tính trên tệp dự đoán, không tính metadata.
 
-`scripts.ml_verify` không nhập mã huấn luyện. Script đọc lại CSV, kiểm khóa, thời điểm, nhãn, dự đoán, MAE, RMSE, trung vị, ACC, độ phủ, độ rộng và giao cắt. `scripts.ml_charts --shap` dùng TreeSHAP có sẵn trong LightGBM L2 trên tối đa 1.000 ứng viên F3 lấy mẫu với seed 42 và kiểm tổng đóng góp bằng dự báo trước chặn âm. Đóng góp mô tả hành vi mô hình. Dùng `eta.experiment.infer` trên thư mục đã xác thực để so sánh mô hình mới nạp với dự báo lúc huấn luyện. Không cần nạp pickle.
+`scripts.ml_verify` đọc riêng CSV, kiểm tra mã đơn, thời điểm, nhãn, chỉ số và khoảng. `scripts.ml_charts` vẽ kết quả hai phương pháp. Khi cần nạp lại mô hình đã kiểm tra, dùng `eta.artifacts.infer`. Mô-đun `eta.legacy` hỗ trợ đọc các kết quả v2 đã lưu.

@@ -55,11 +55,14 @@ def query(df, task, engine):
 def storage(s3, m):
     prefix = f"snapshots/{m['attempt_id']}/"
     sizes = {}
+    prefixes = {entry["uri"].split("/", 3)[3] + "/": name for name, entry in m["tables"].items()}
     pages = s3.get_paginator("list_objects_v2").paginate(Bucket=dr.BUCKET, Prefix=prefix)
     for page in pages:
         for obj in page.get("Contents", []):
-            table = obj["Key"][len(prefix):].split("/")[0]
-            sizes[table] = sizes.get(table, 0) + obj["Size"]
+            for path, table in prefixes.items():
+                if obj["Key"].startswith(path):
+                    sizes[table] = sizes.get(table, 0) + obj["Size"]
+                    break
     if set(m["tables"]).difference(sizes):
         raise ValueError("Incomplete object listing")
     return sizes
@@ -91,7 +94,7 @@ def run(path, out, repeats):
                 for task, source in TABLES.items():
                     if engine == "gold" and table != source:
                         continue
-                    data, stats = profile(lambda: query(frame, task, engine), engine=engine, rep=rep, task=task)
+                    data, stats = profile(lambda frame=frame: query(frame, task, engine), engine=engine, rep=rep, task=task)
                     combined = dict(stats, task="total_" + task, ms=stats["ms"] + read["ms"],
                                     peak_rss_mib=max(read["peak_rss_mib"], stats["peak_rss_mib"]),
                                     rss_start_mib=read["rss_start_mib"])

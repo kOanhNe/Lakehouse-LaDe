@@ -69,7 +69,7 @@ def test_silver_cohort_flags_and_rejected_reasons(
 
 
 def test_scd2_tie_boundaries_and_join_grain(local_spark):
-    from lakehouse.common import courier_history, join_courier_history
+    from lakehouse.dimensions import courier_history, join_courier_history
 
     orders = local_spark.createDataFrame(
         [
@@ -120,7 +120,7 @@ def test_haversine_valid_and_invalid_coordinates(local_spark):
 
 
 def test_star_schema_and_fact_foreign_keys(local_spark):
-    from lakehouse.common import attach_dimension_keys, build_dimensions
+    from lakehouse.dimensions import attach_dimension_keys, build_dimensions
 
     fact = local_spark.createDataFrame(
         [

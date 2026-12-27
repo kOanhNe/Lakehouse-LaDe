@@ -6,20 +6,21 @@ import pandas as pd
 import pytest
 
 from dashboard import delta_reader as dr
-from pipeline.checks import derive, activity, fixed_sample
+from pipeline.checks import derive, activity
+from pipeline.yantai import fixed_sample
 
 
-def fixture():
-    models = {name: "1"*64 for name in dr.MODELS}
+def fixture(version=3):
+    models = {name: "1"*64 for name in dr.model_files(version)}
     attempt = "a"*32
-    return dict(schema_version=2, source_sha256=dr.SOURCE_HASH, status="COMPLETED",
+    return dict(schema_version=version, source_sha256=dr.SOURCE_HASH, status="COMPLETED",
                 checks={"passed":True}, ended_at="2026-12-26", threshold=485.,
                 models=models, sources={}, code_sha256=dr.sha(dr.encode({})),
                 ml=dict(features=[str(n) for n in range(21)],
                         models={k:v for k,v in models.items() if k!="summary.json"}),
                 run_id="b"*32, attempt_id=attempt, tables={
-                    name:dict(uri=f"s3://{dr.BUCKET}/snapshots/{attempt}/{name}",version=0,
-                              rows=1,schema="test",files={"data.parquet":"2"*64})
+                    name:dict(uri=f"s3://{dr.BUCKET}/" + dr.table_key(version, attempt, name),version=0,
+                              id="01234567-1234-5678-1234-012345678901", rows=1,schema="test",files={"data.parquet":"2"*64})
                     for name in dr.REQUIRED})
 
 
@@ -86,3 +87,25 @@ def test_independent_reference_handles_night_and_tie():
 def test_fixed_sample_cannot_be_partial():
     with pytest.raises(ValueError,match="Regression"):
         fixed_sample({"bronze":206431})
+
+
+def test_versions_and_layers():
+    from collections import Counter
+    dr.validate(fixture(2))
+    m = fixture()
+    dr.validate(m)
+    layers = Counter(t["uri"].split("/")[-2] for t in m["tables"].values())
+    assert layers == {"bronze": 1, "silver": 2, "gold": 16, "ml": 5}
+    for field, value in [
+        ("uri", m["tables"]["fact"]["uri"].replace("/gold/", "/silver/")),
+        ("uri", fixture(2)["tables"]["fact"]["uri"]),
+        ("id", ""),
+        ("files", {"x.parquet": "bad"}),
+    ]:
+        bad = deepcopy(m)
+        bad["tables"]["fact"][field] = value
+        with pytest.raises(ValueError, match="fact"):
+            dr.validate(bad)
+    m["schema_version"] = 4
+    with pytest.raises(ValueError):
+        dr.validate(m)

@@ -8,27 +8,16 @@ import re
 import boto3
 from deltalake import DeltaTable
 from pathlib import Path
+from lakehouse.layout import (
+    AGG, BUCKET, LATEST, ML, MODELS, REQUIRED, SCHEMA_VERSION, model_files, table_key,
+)
+
 
 SOURCE_HASH = (
     (Path(__file__).resolve().parents[1] / "config/source.sha256")
     .read_text()
     .split()[0]
 )
-MODELS = set(
-    "median.json linear.json forest.npz lightgbm.txt p10.txt p50.txt p90.txt summary.json".split()
-)
-
-BUCKET = "yantai-tlcn"
-LATEST = "_manifest/latest.json"
-AGG = "agg_overview agg_region_daily agg_hourly agg_region_summary agg_courier_performance agg_region_hourly agg_daily_balance agg_duration agg_scd2 agg_sensitivity".split()
-ML = "state predictions metrics importance".split()
-REQUIRED = set(
-    AGG
-    + ML
-    + "bronze silver rejected dim_courier dim_region dim_aoi dim_date dim_hour fact replay".split()
-)
-
-
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -61,7 +50,7 @@ def read(s3, key, expected=None):
 
 
 def download_models(s3, m: dict, folder: Path) -> None:
-    require(set(m["models"]) == MODELS, "model set")
+    require(set(m["models"]) == model_files(m["schema_version"]), "model set")
     folder.mkdir(exist_ok=True, parents=True)
     for name, digest in m["models"].items():
         key = "models/" + m["attempt_id"] + "/" + name
@@ -72,7 +61,7 @@ def download_models(s3, m: dict, folder: Path) -> None:
 
 
 def validate(m: dict, *, candidate=False) -> None:
-    require(m["schema_version"] == 2 and m["source_sha256"] == SOURCE_HASH, "release")
+    require(type(m["schema_version"]) is int and m["schema_version"] in (2, SCHEMA_VERSION) and m["source_sha256"] == SOURCE_HASH, "release")
     if not candidate:
         require(
             m["status"] == "COMPLETED"
@@ -81,7 +70,7 @@ def validate(m: dict, *, candidate=False) -> None:
             "validation",
         )
     require(
-        set(m["models"]) == MODELS
+        set(m["models"]) == model_files(m["schema_version"])
         and all(re.fullmatch("[0-9a-f]{64}", h) for h in m["models"].values()),
         "models",
     )
@@ -97,7 +86,9 @@ def validate(m: dict, *, candidate=False) -> None:
         require(re.fullmatch("[a-f0-9]{32}", m[field]), field)
     for name, t in m["tables"].items():
         require(
-            t["uri"] == f"s3://{BUCKET}/snapshots/{m['attempt_id']}/{name}"
+            t["uri"] == f"s3://{BUCKET}/" + table_key(m["schema_version"], m["attempt_id"], name)
+            and re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", t.get("id", ""))
+            and all(re.fullmatch(r"[0-9a-f]{64}", h) for h in t["files"].values())
             and type(t["version"]) is int
             and t["version"] == 0
             and t["rows"] >= 0

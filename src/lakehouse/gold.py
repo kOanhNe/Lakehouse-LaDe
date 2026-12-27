@@ -1,6 +1,8 @@
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
+from . import dimensions
+
 
 def operational_frames(fact, thr):
     late = (F.col("delivery_minutes") > F.lit(thr)).cast("double")
@@ -190,3 +192,26 @@ def business_frames(fact, history, dates, thr):
         "agg_sensitivity": sensitivity,
         "agg_scd2": scd,
     }
+
+
+def gold_star(ctx):
+    df = ctx.get("silver")
+    dims = dimensions.build_dimensions(df)
+    ctx.write("dim_courier", dimensions.courier_history(df), ["silver"])
+    for name, d in dims.items():
+        ctx.write(name, d, ["silver"])
+    joined = dimensions.join_courier_history(df, ctx.get("dim_courier"))
+    fact = dimensions.attach_dimension_keys(joined, {n: ctx.get(n) for n in dims})
+    ctx.write("fact", fact, ["silver", "dim_courier", *dims])
+
+def gold_aggregates(ctx):
+    fact = ctx.get("fact").cache()
+    outputs = operational_frames(fact, ctx.m["threshold"])
+    outputs.update(
+        business_frames(
+            fact, ctx.get("dim_courier"), ctx.get("dim_date"), ctx.m["threshold"]
+        )
+    )
+    for name, df in outputs.items():
+        ctx.write(name, df, ["fact", "dim_courier", "dim_date"])
+    fact.unpersist()

@@ -1,24 +1,15 @@
-"""Visualize recorded metrics and native LightGBM TreeSHAP on a reproducible F3 sample."""
+"""Compare the two ETA methods across the historical folds."""
 import argparse
-import json
 from pathlib import Path
 
-import lightgbm as lgb
 import matplotlib
-import numpy as np
 import pandas as pd
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from eta.artifacts import digest, inputs
-
-LABELS = {
-    "median": "Trung vị vùng × 4 giờ", "linear": "Hồi quy tuyến tính",
-    "forest": "Random Forest", "lightgbm": "LightGBM L2",
-    "quantile_raw": "LightGBM P50 gốc", "quantile": "P50 sau sắp xếp",
-}
-COLORS = ["#74868e", "#405b86", "#198675", "#b86928", "#8c5595", "#23619d"]
+LABELS = {"median": "Trung vị vùng × 4 giờ", "quantile": "LightGBM phân vị"}
+COLORS = ["#74868e", "#23619d"]
 
 
 def save(fig, path):
@@ -56,8 +47,7 @@ def render(output):
         fig, ax = plt.subplots(figsize=(8, 3.8))
         for name, color in zip(LABELS, COLORS):
             v = table.loc[table.configuration.eq(name)]
-            ax.plot(v.fold, v.mae, marker="o", label=LABELS[name], color=color,
-                    linestyle=":" if name == "quantile_raw" else "-")
+            ax.plot(v.fold, v.mae, marker="o", label=LABELS[name], color=color)
         ax.legend(loc="center left", bbox_to_anchor=(1, .5), frameon=False)
         ax.spines[["right", "top"]].set_visible(False)
         ax.set_ylabel("MAE (phút)")
@@ -65,38 +55,8 @@ def render(output):
         save(fig, output / "rolling.png")
 
 
-def explain(output):
-    f3 = output / "F3"
-    meta = json.loads((f3 / "summary.json").read_text(encoding="utf-8"))
-    if digest(f3 / "lightgbm.txt") != meta["models"]["lightgbm.txt"]:
-        raise ValueError("LightGBM model checksum mismatch")
-    model = lgb.Booster(model_file=str(f3 / "lightgbm.txt"))
-    frame = pd.read_csv(f3 / "state.csv", dtype={"order_id": "string"}, float_precision="round_trip")
-    sample = frame.sample(min(1000, len(frame)), random_state=meta["seed"])
-    x = inputs(sample, meta["features"], meta["medians"])
-    values = model.predict(x, pred_contrib=True, num_threads=1)
-    np.testing.assert_allclose(values.sum(axis=1), model.predict(x, num_threads=1), atol=1e-8, rtol=0)
-    shap = pd.DataFrame(values, columns=[*meta["features"], "expected_value"])
-    shap.insert(0, "order_id", sample.order_id.to_numpy())
-    shap.to_csv(output / "tree_shap.csv", index=False)
-    importance = shap[meta["features"]].abs().mean().sort_values(ascending=False)
-    importance.rename("mean_abs_shap_min").to_csv(output / "tree_shap_summary.csv", index_label="feature")
-    fig, ax = plt.subplots(figsize=(8, 4))
-    bars = importance.head(8).sort_values().plot.barh(ax=ax, color="#23619d", width=.6)
-    ax.bar_label(bars.containers[0], fmt="%.2f", padding=4)
-    ax.spines[:].set_visible(False)
-    ax.set_xlim(0, importance.max() * 1.18)
-    ax.tick_params(length=0)
-    ax.set_title(f"TreeSHAP · LightGBM L2 · mẫu {len(x)} lượt nhận F3")
-    ax.set_xlabel("Trung bình trị tuyệt đối của đóng góp vào dự báo gốc (phút)")
-    save(fig, output / "tree_shap.png")
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--shap", action="store_true")
     args = parser.parse_args()
     render(args.output)
-    if args.shap:
-        explain(args.output)

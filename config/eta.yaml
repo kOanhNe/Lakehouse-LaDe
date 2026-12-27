@@ -1,4 +1,4 @@
-version: tlcn-eta-1
+version: tlcn-eta-2
 scope: historical_development
 seed: 42
 source_sha256: aa5bca7fdaa8c89d4ab50a2ed2b94fb09f608acc49fc1108a1a612e9c0f5a7ad
@@ -9,22 +9,6 @@ starts:
   F3: "2022-09-13"
   F4: "2022-10-15"
 selection: [validation_mae, negative_validation_acc30_pct, configuration]
-# Same budget in batch and standalone mode. Each forest sees all fit keys.
-forest:
-  trials: 3
-  space:
-    n_estimators: [32]
-    max_depth: [10, 15]
-    min_samples_leaf: [5, 20]
-    max_features: [0.5, 0.8]
-lightgbm:
-  trials: 10
-  space:
-    n_estimators: [180, 360]
-    num_leaves: [15, 31, 63]
-    learning_rate: [0.03, 0.06]
-    min_child_samples: [20, 80]
-    reg_lambda: [1, 5]
 quantile:
   n_estimators: 2000
   learning_rate: 0.03

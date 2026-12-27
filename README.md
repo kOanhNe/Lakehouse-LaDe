@@ -2,9 +2,7 @@
 
 **Tiểu luận chuyên ngành · Kỹ thuật dữ liệu**
 
-Trần Thị Thanh Trang và Lê Huỳnh Kiều Oanh
-
-**Giảng viên hướng dẫn** TS. Phan Thị Thể
+[Demo 5 phút](docs/demo_guide.md) · [Kiến trúc](docs/figures/architecture.svg) · [Quy trình đối soát](pipeline/README.md)
 
 Thư mục làm việc trên máy demo là `D:\lakehouse-project`. Mã nguồn chính thức nằm trên nhánh [main của Lakehouse-LaDe](https://github.com/kOanhNe/Lakehouse-LaDe).
 
@@ -70,7 +68,7 @@ flowchart TD
   A --> U["Streamlit và JupyterLab"]
 ~~~
 
-**Điều phối.** Prefect gọi lần lượt `bronze → silver → star → aggregates → timeline → training → validate → publish`. Mũi tên trong hình biểu thị nguồn dữ liệu. Huấn luyện lấy lại 17 trường Bronze, dựng lịch sử trước lúc nhận rồi mới ghép nhãn để chấm. Bảng `replay` lưu mốc sự kiện để kiểm tra.
+**Điều phối.** [Prefect](pipeline/flow.py) thực hiện [tám tác vụ](docs/figures/flow.svg) theo thứ tự Bronze → Silver → Gold Star Schema → Gold Aggregates → Timeline → Training → Validate → Publish. Sau Timeline, Spark dừng. Training lấy 17 trường từ Bronze theo thứ tự CSV để dựng đặc trưng. `replay` lưu sự kiện phục vụ đối soát.
 
 **Công bố.** Mỗi lần ghi có `attempt_id` riêng. Sau khi kiểm khóa, số dòng, mô hình và tập bảng, hệ thống ghi danh mục của `run_id` rồi cập nhật con trỏ. Delta quản lý giao dịch từng bảng. Việc đọc 24 bảng cùng phiên dựa vào danh mục của ứng dụng. Reader đối chiếu mã băm, trạng thái và phiên bản trước khi đọc, tránh ghép các thư mục có thời gian sửa mới nhất. Xem [quy trình](pipeline/README.md).
 
@@ -89,7 +87,7 @@ Xem bản hình của [kiến trúc](docs/figures/architecture.svg), [lược đ
 | MinIO / mc | 2025-09-07 / 2025-02-04 | Kho S3 cục bộ, tách quyền ghi và quyền trình bày |
 | deltalake | 0.22.3 | Đọc Delta bằng delta-rs ở giao diện mà không cần mở Spark |
 | Prefect | 3.6.6 | Theo dõi thứ tự, trạng thái và nhật ký từng tác vụ |
-| scikit-learn | 1.7.2 | So sánh hồi quy tuyến tính và rừng ngẫu nhiên |
+| scikit-learn | 1.7.2 | Giao diện ước lượng của `LGBMRegressor` |
 | LightGBM | 4.7.0 | Cây tăng cường cho cả mục tiêu bình phương và phân vị |
 | Streamlit | 1.52.2 | Tra đơn, đối chiếu chỉ số và gọi mô hình đã lưu |
 | JupyterLab | 4.5.1 | Cho phép kiểm tra từng bước bằng notebook |
@@ -114,8 +112,8 @@ Xem bản hình của [kiến trúc](docs/figures/architecture.svg), [lược đ
 └── reports/      hướng dẫn đọc hồ sơ
 ~~~
 
-- [Spark và ETL](src/lakehouse/etl.py), [quy tắc dùng chung và SCD2](src/lakehouse/common.py), [đầu vào](src/lakehouse/delivery_data.py), [Gold](src/lakehouse/gold.py), [lược đồ sao](docs/star_schema.md).
-- [Điều phối](pipeline/publish.py), [kiểm chất lượng](pipeline/checks.py), [đối chiếu từ CSV](pipeline/verify.py), [ghi danh mục](pipeline/publication.py).
+- [Bronze](src/lakehouse/bronze.py), [Silver](src/lakehouse/silver.py), [Gold](src/lakehouse/gold.py), [chiều và SCD2](src/lakehouse/dimensions.py), [đọc và ghi Delta](src/lakehouse/storage.py).
+- [Điều phối](pipeline/flow.py), [kiểm chất lượng](pipeline/checks.py), [đối chiếu từ CSV](pipeline/verify.py), [ghi danh mục](pipeline/publication.py).
 - [Tập ứng viên](src/eta/dataset.py), [đặc trưng](src/eta/features.py), [huấn luyện](src/eta/experiment.py), [mô hình lưu](src/eta/artifacts.py), [khoảng dự đoán](src/eta/intervals.py).
 - [Điểm vào](dashboard/app.py), [giao diện](dashboard/v3.py), [chỉ số](dashboard/insights.py), [đọc Delta](dashboard/delta_reader.py), [suy luận](dashboard/eta_delta.py), [kiểm thử](tests/).
 
@@ -171,10 +169,19 @@ Chỉ build sau khi bước 2 thành công. Đây là bước chuẩn bị máy 
 docker compose up -d --build
 docker compose --profile tools up -d lab prefect
 docker compose ps -a
-Invoke-RestMethod http://127.0.0.1:14200/api/health
+$ready = $false
+foreach ($attempt in 1..60) {
+    try {
+        $ready = Invoke-RestMethod http://127.0.0.1:14200/api/health -TimeoutSec 3
+        if ($ready -eq $true) { break }
+    } catch { $ready = $false }
+    Start-Sleep -Seconds 2
+}
+if (-not $ready) { throw 'Prefect chưa sẵn sàng. Kiểm tra docker compose logs prefect.' }
+$ready
 ~~~
 
-Lệnh đầu dựng image dùng chung, chạy MinIO, `init` và Dashboard. `init` tạo bucket và gắn quyền xem sau khi MinIO sẵn sàng. Lệnh thứ hai bật công cụ. Đợi `healthy`, `init` thoát 0 và API trả `True`. Nếu API chưa sẵn sàng, đợi rồi thử lại dòng cuối. Nếu `init` lỗi, xem log theo [mục vận hành](#dung). Kho mới chưa có chỉ số để hiển thị.
+Lệnh đầu dựng image dùng chung, chạy MinIO, `init` và Dashboard. `init` tạo bucket và gắn quyền xem sau khi MinIO sẵn sàng. Lệnh thứ hai bật công cụ. Đợi `healthy`, `init` thoát 0 và API trả `True`. Nếu API chưa sẵn sàng, kiểm tra log và chạy lại khối chờ API. Nếu `init` lỗi, xem log theo [mục vận hành](#dung). Kho mới chưa có chỉ số để hiển thị.
 
 <a id="batch"></a>
 ### 4. Chạy một lượt đầy đủ có lưu lịch sử
@@ -291,13 +298,11 @@ Mục tiêu bằng `(delivery_ts − accept_ts)` tính theo phút. Tại **t** l
 | Phương pháp | MAE (phút) | RMSE (phút) | MedAE (phút) | ACC@30 (%) | ACC@60 (%) |
 |---|---:|---:|---:|---:|---:|
 | Historical Median | 136,67 | 315,16 | 93,50 | 16,26 | 32,73 |
-| Linear Regression | 117,08 | 279,69 | 81,85 | 18,24 | 37,01 |
-| Random Forest | 100,65 | 263,79 | 62,80 | 24,68 | 48,07 |
-| LightGBM L2 | 97,84 | **261,68** | 59,34 | 25,83 | 50,64 |
-| LightGBM P50 gốc | 95,07 | 272,03 | 49,31 | 32,52 | 57,62 |
 | LightGBM sau sắp phân vị | **94,85** | 271,47 | **49,26** | **32,56** | **57,68** |
 
-Trung vị lịch sử theo vùng và khung bốn giờ dùng trung vị chung khi nhóm dưới 30 mẫu học. Ba thuật toán dùng cùng 21 biến. Hai dòng cuối là biến thể LightGBM. Khi sắp P10, P50, P90 sau chặn âm, dự đoán điểm là giá trị giữa. MAE và MedAE là trung bình và trung vị sai số tuyệt đối. RMSE nhấn mạnh sai số lớn. ACC@30 và ACC@60 đếm tỷ lệ lệch tối đa 30 và 60 phút. LightGBM L2 tốt hơn về RMSE ở đây. Khi gộp 53.730 nhãn F1–F4 theo từng đơn, MAE của phương án sắp phân vị là 91,36 phút.
+Trung vị lịch sử theo vùng và khung bốn giờ dùng trung vị chung khi nhóm dưới 30 mẫu học. LightGBM dùng 21 biến để ước lượng P10, P50, P90, chặn âm rồi lấy giá trị giữa sau sắp thứ tự. MAE và MedAE là trung bình và trung vị sai số tuyệt đối. RMSE nhấn mạnh sai số lớn. MAE gộp trên 53.730 nhãn F1–F4 là 91,36 phút. Đây là đánh giá lịch sử.
+
+[Hồ sơ sáu cấu hình](docs/results/eta/F3.csv) thuộc lần chạy v2. LightGBM L2 từng đạt RMSE thấp hơn ở F3. Từ schema v3, batch chỉ huấn luyện hai phương pháp trên, tạo 25.038 dự đoán, 25.008 dòng được chấm và hai dòng chỉ số.
 
 **Tải lại.** Dashboard kiểm SHA-256 của tệp mô hình trong manifest rồi tính lại trên `state`. Chọn đúng mã đơn và cấu hình để so với `predictions`. Không cần huấn luyện khi xem một đơn. Xem [quy trình ML](docs/ml.md) và [lệnh tái lập](#test).
 
@@ -316,7 +321,7 @@ Mở [Console](http://127.0.0.1:19001). Mở riêng `.env` bằng trình soạn 
 Trong Object Browser chọn `yantai-tlcn`. Lần theo đường dẫn sau, thay phần trong ngoặc nhọn bằng giá trị thực.
 
 1. `_manifest/latest.json` cho `run_id` và mã băm danh mục. Mở `_manifest/runs/<run_id>.json`, kiểm `COMPLETED`, `checks.passed`, 24 bảng và `attempt_id`.
-2. `snapshots/<attempt_id>/fact/_delta_log/` lưu nhật ký giao dịch. So UUID, version, số dòng và tệp với manifest. Hai lượt đều có thể có version 0 ở hai đường dẫn riêng.
+2. Mở `snapshots/<attempt_id>/` theo manifest. V3 có `bronze/` (1 bảng), `silver/` (2), `gold/` (16), `ml/` (5). Tại `gold/fact/_delta_log/`, đối chiếu UUID, phiên bản và số dòng. V2 dùng đường dẫn phẳng. Bộ đọc nhận diện từng phiên bản.
 3. `models/<attempt_id>/` chứa mô hình. `raw/<sha256>/delivery_yt.csv` lưu nguồn theo nội dung. Tài khoản VIEW chỉ được tải object thuộc các nhánh danh mục, snapshot và mô hình. Không chỉnh con trỏ, sửa JSON hay xóa tệp Parquet thủ công.
 
 <a id="lab"></a>

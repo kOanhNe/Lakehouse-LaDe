@@ -2,7 +2,7 @@
 
 ## Môi trường
 
-Chạy tại checkout riêng theo README. Dùng hệ thống tệp có đủ chỗ cho nhiều lần ghi. Đầu vào dữ liệu duy nhất là data/delivery_yt.csv. Cấu hình chung trong config. Lưu log theo lần, không gộp số liệu từ các phiên bản khác nhau. Khi kiểm chứng gói mã, so lại file SHA-256 toàn gói trước khi giải nén. Nếu bản sao không có .git, revision sinh ra là archive. Đối chiếu hash mã trong manifest độc lập với Git.
+Chạy trong thư mục dự án theo README. Dùng hệ thống tệp có đủ chỗ cho nhiều lần ghi. Đầu vào dữ liệu duy nhất là data/delivery_yt.csv. Cấu hình chung trong config. Lưu log theo lần, không gộp số liệu từ các phiên bản khác nhau. Khi kiểm chứng gói mã, so lại file SHA-256 toàn gói trước khi giải nén. Nếu bản sao không có .git, revision sinh ra là archive. Đối chiếu hash mã trong manifest độc lập với Git.
 
 ## Kiểm chứng
 
@@ -29,7 +29,7 @@ docker compose run --rm --no-deps --entrypoint python batch -m scripts.bench_ser
 - bench_semantics xây dựng lại vùng theo ngày, thay quy tắc hòa, đối chiếu số dư từng ngày và thử các ngưỡng.
 - bench_spark đo đọc, parse, làm sạch, dựng SCD2, ghép và tổng hợp trên phép chiếu chung. Spark phải thực thi để đo, chi phí JVM có trường riêng. RSS không đại diện cho số byte dữ liệu hữu ích.
 - bench_serving so đầu ra của năm câu hỏi trên CSV cục bộ, Delta Fact và Gold qua MinIO cùng delta-rs. Các dòng total_ gồm thời gian đọc lại cho từng câu hỏi riêng. Không cộng năm số này để ước tính trường hợp chỉ tải một lần. Chi phí lưu nhiều snapshot là ngoại suy khi dung lượng mỗi lượt như nhau. Không suy rộng kết quả sang cụm máy.
-- [Thực nghiệm ETA](ml.md) mô tả cách sinh bảng đối chiếu bốn kỳ, ablation, TreeSHAP và tính lại từ dự báo. Với features.parquet vừa sinh, dùng `python -m scripts.bench_correlation --features DUONG_DAN/features.parquet --out DUONG_DAN/W4` trong môi trường ML. So Pearson và Spearman trên cặp hợp lệ, kiểm cả khi bỏ thời lượng trên 1.440 phút. Không kết luận nhân quả.
+- [Thực nghiệm ETA](ml.md) mô tả cách sinh bảng đối chiếu bốn kỳ, ablation và tính lại từ dự báo. Với features.parquet vừa sinh, dùng `python -m scripts.bench_correlation --features DUONG_DAN/features.parquet --out DUONG_DAN/W4` trong môi trường ML. So Pearson và Spearman trên cặp hợp lệ, kiểm cả khi bỏ thời lượng trên 1.440 phút. Không kết luận nhân quả.
 
 ## Phục hồi có kiểm soát
 

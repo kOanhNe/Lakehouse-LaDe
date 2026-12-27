@@ -80,6 +80,10 @@ def same_cohort(metrics, predictions, experiment_id):
             not predictions.experiment_id.eq(experiment_id).all() or
             set(metrics.configuration) != set(predictions.configuration)):
         raise ValueError("Different experiments")
+    if predictions.duplicated(["configuration", "order_id"]).any():
+        raise ValueError("Duplicate forecast")
+    if predictions.groupby("configuration").size().ne(predictions.order_id.nunique()).any():
+        raise ValueError("Different candidate cohorts")
     rows = predictions.loc[predictions.evaluation_eligible.eq(True)]
     cohort = None
     for config, n in zip(metrics.configuration, metrics.n):

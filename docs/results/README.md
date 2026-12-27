@@ -1,5 +1,9 @@
 # Kết quả thực nghiệm Lakehouse-LaDe TLCN
 
+**Kết quả v3.** [Hai phương pháp theo từng kỳ](eta/v3-folds.csv) · [Gộp theo đơn](eta/v3-pooled.csv) · [Ablation](eta/v3-ablation.csv). Tính từ lượt huấn luyện độc lập F1–F4 bằng scripts.ml_run và kiểm tra bằng scripts.ml_verify. Lượt batch F3 có ID riêng.
+
+**Hồ sơ lịch sử.** Các tệp ETA sáu cấu hình không có tiền tố v3- được bảo toàn từ v2. Quy trình v3 tạo hai phương pháp trong thư mục đầu ra mới. [Cách tái lập](../ml.md).
+
 Các tệp ở đây là số liệu tổng hợp từ hồ sơ thực nghiệm TLCN tháng 12/2026, được giữ nguyên khi nhập vào kho mã. Dữ liệu Yên Đài dùng cho thực nghiệm có SHA-256 được đăng ký cùng dự án. [SHA-256 CSV](../../config/source.sha256)
 
 | Thực nghiệm | Kết quả | Điều kiện đối chiếu |

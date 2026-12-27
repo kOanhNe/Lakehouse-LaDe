@@ -9,4 +9,4 @@
 7. Chọn chạy tạm hoặc lưu lịch sử Prefect theo README. Khi đổi mã, chạy lại bootstrap để nhận diện revision. Khi đổi lock hoặc Dockerfile, build lại. Không sửa mã khi đang chạy, pipeline so hash trước khi công bố.
 8. Với môi trường chỉ đọc, chỉ mở lại khi có latest hợp lệ. Không chép riêng predictions.csv để thay thế toàn bộ snapshot.
 
-Tạo kho kiểm thử mới bằng một thư mục clone riêng và .env riêng. Đặt COMPOSE_PROJECT_NAME và các cổng khác trước lần up đầu tiên. Không chạy lệnh dọn volume để sửa lỗi mật khẩu. Mỗi môi trường có thông tin đăng nhập riêng.
+Khi thử phục hồi, dùng cùng checkout với tên project, cổng, image, volume và đầu ra riêng. Kiểm tra mount trước khi chạy. Không xóa volume để sửa lỗi mật khẩu.

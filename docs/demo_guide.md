@@ -1,15 +1,25 @@
-# Kịch bản demo 7 phút
+# Trình diễn TLCN trong 5 phút
 
-Chuẩn bị trước buổi trình bày theo [README](../README.md). Nếu cần cho xem flow, bật Prefect và chạy batch có PREFECT_API_URL từ trước. Mở trang dashboard để kiểm tra run_id đã hoàn tất. Giữ file manifest, bảng metric, ảnh chụp và kết quả đối chứng của cùng lượt. Tắt chia sẻ màn hình khi lấy token hoặc đăng nhập.
+Mở Docker Desktop, chạy tại D:\lakehouse-project. [Hướng dẫn đăng nhập](../README.md#mo) dành cho máy đã công bố dữ liệu. Nếu chưa có snapshot, thực hiện [cài mới](../README.md#cai) trước.
 
-| Phút | Thao tác | Điểm cần nói |
-|---|---|---|
-| 0–1 | Tổng quan → cân đối đơn theo ngày | Đơn giao hôm nay có thể là đơn nhận hôm qua. Hai khóa ngày giúp kiểm số dư trực tiếp |
-| 1–2 | Phân tích → vùng giao, giờ nhận, nhóm trên 24 giờ | So đồng thời số lượng và tỷ lệ. 485 phút là ngưỡng rà soát. Dùng đơn dài để giải thích độ nhạy |
-| 2–3 | Chất lượng → đọc run_id, số dòng và kiểm tra. Mở MinIO đã đăng nhập → bucket yantai-tlcn → _manifest/latest.json | Từ con trỏ đến runs/<id>.json, dùng attempt_id để tìm snapshots. Kiểm Bronze, Silver, Rejected, Fact, UUID và version |
-| 3–4 | Truy vết → nhập mã hoặc chọn vùng và ngày. Chuyển sang notebook 02 | Chỉ ra dữ liệu nguồn, mã đơn, vùng giao và phiên bản vùng suy ra. Đối chiếu Fact tạo nên một nhóm Gold. Một bảng tổng hợp không giữ danh sách từng đơn |
-| 4–5 | Mở Prefect, nếu đã bật từ đầu. Đối chiếu ID trong mục Chất lượng | Phân biệt ghi thử, kiểm tra và đổi latest. Trình bày kết quả thử lỗi đã lưu, không gây lỗi trên kho demo |
-| 5–6 | Mô hình → xem số nhãn, MAE, RMSE, ACC và chi phí. Mở cửa sổ thời gian | Ba thuật toán trên cùng 21 biến, median là mốc thống kê. Chọn theo validation. F3 đã dùng trong phát triển |
-| 6–7 | Dự đoán → giữ mã ứng viên mặc định → Chạy dự đoán → Hiện thời lượng thực | So lại với giá trị đã lưu, xem khoảng nếu chọn phân vị. Mở rộng phân tích sai số. Chưa có bằng chứng để hứa giờ giao chính xác |
+~~~powershell
+docker compose --profile tools up -d minio dashboard lab prefect
+docker compose --profile tools ps -a
+~~~
 
-Khi mất kết nối với Docker, trình bày ảnh thực đã chụp và manifest kèm hash. Nêu rõ đang dùng bằng chứng lưu từ trước. Không chạy lại huấn luyện ngay trong thời lượng bảo vệ.
+Đăng nhập MinIO bằng VIEW_USER và VIEW_PASSWORD trong .env. Lấy token bằng lệnh docker compose exec lab jupyter server list trong cửa sổ riêng, sau đó đóng cửa sổ đó trước khi chiếu. Không chiếu .env hoặc URL chứa token.
+
+| Thời gian | Thao tác và điểm cần giải thích |
+|---|---|
+| 0:00–0:45 | [Chất lượng](http://127.0.0.1:18511) → [Prefect](http://127.0.0.1:14200). So mã flow với manifest, xem 8 tác vụ Completed. Validate đọc lại 24 bảng trước Publish. |
+| 0:45–1:35 | [MinIO](http://127.0.0.1:19001) → yantai-tlcn → _manifest/latest.json → runs theo run_id → snapshots theo attempt_id. Ba tầng Bronze, Silver, Gold và nhánh ml. |
+| 1:35–2:25 | [JupyterLab](http://127.0.0.1:18888/lab) và Truy vết. Đơn 1213589 có 101 phút. Đơn 2053494 vào Rejected vì 0 phút, có dự đoán nhưng bị loại khỏi mẫu chấm. |
+| 2:25–3:30 | Đơn 3886595 nhận 13/09, giao 14/09. Trên Tổng quan chọn 13/09/2022. Số dư cuối ngày bằng 12 + 971 − 965 = 18. |
+| 3:30–4:35 | Mô hình → Dự đoán → nhập 4128020 → Chạy dự đoán → hiện thời lượng thực. So 141,09 phút với 558 phút. MAE F3 giảm 41,82 phút so với trung vị nhưng 8.433/12.504 đơn lệch quá 30 phút. |
+| 4:35–5:00 | Chốt lại khả năng truy vết KPI, SCD2 và hai khóa ngày. Vùng hoạt động suy từ đơn. ETA chỉ đánh giá lịch sử, chưa xác nhận SLA. |
+
+## Câu hỏi thường gặp
+
+- **206.431 dòng cần Spark không?** pandas xử lý vừa bộ nhớ. Thực nghiệm khảo sát khả năng lưu phiên bản, kiểm tra khóa và phục vụ chỉ số trên dữ liệu đã tính trước. Chi phí khởi động và ghi bảng vẫn phải tính.
+- **Nếu pipeline dừng giữa chừng?** Đọc latest đã kiểm chứng. Bảng của lần ghi dở không thuộc manifest này. Không đổi con trỏ thủ công.
+- **Ablation cho biết gì?** Từ 4 lên 6 biến, MAE giảm nhưng ACC@30 cũng giảm. Với 21 biến, cả hai chỉ số tốt hơn trên F3. Cần đánh giá trên tập độc lập trước khi triển khai.
