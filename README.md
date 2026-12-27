@@ -6,7 +6,7 @@ Trần Thị Thanh Trang và Lê Huỳnh Kiều Oanh
 
 **Giảng viên hướng dẫn** TS. Phan Thị Thể
 
-Mã nguồn chính thức nằm trên nhánh `main` của [Lakehouse-LaDe](https://github.com/kOanhNe/Lakehouse-LaDe). 
+Thư mục làm việc trên máy demo là `D:\lakehouse-project`. Mã nguồn chính thức nằm trên nhánh [main của Lakehouse-LaDe](https://github.com/kOanhNe/Lakehouse-LaDe).
 
 <a id="mo"></a>
 ## Mở hệ thống trong PowerShell
@@ -16,7 +16,7 @@ Mã nguồn chính thức nằm trên nhánh `main` của [Lakehouse-LaDe](https
 Mở Docker Desktop, đợi Docker Engine chạy. Giữ nguyên `.env`, thư mục và volume đã dùng để công bố.
 
 ~~~powershell
-Set-Location D:\Lakehouse-LaDe-TLCN
+Set-Location D:\lakehouse-project
 docker compose --profile tools up -d minio dashboard lab prefect
 docker compose ps -a
 docker compose exec lab jupyter server list
@@ -36,7 +36,7 @@ Sau khi mở như A và kiểm tra API như [bước 3](#server), dùng lệnh b
 
 - [Mở lại, cài mới hoặc huấn luyện lại](#mo) · [Bài toán](#bai) · [Kiến trúc](#kt) · [Công nghệ](#cn) · [Mã nguồn](#ma)
 - [Môi trường](#mt) · [Cài từ đầu](#cai) · [Dịch vụ](#dv) · [Dashboard](#ui) · [24 bảng](#dl) · [ETA và kết quả](#ml)
-- [Prefect](#prefect) · [MinIO](#minio) · [JupyterLab](#lab) · [Kiểm thử và tái lập](#test) · [Demo 12 phút](#demo) · [Xử lý lỗi](#loi) · [Dừng và mở lại](#dung) · [Giới hạn](#gh)
+- [Prefect](#prefect) · [MinIO](#minio) · [JupyterLab](#lab) · [Kiểm thử và tái lập](#test) · [Kịch bản demo](docs/demo_guide.md) · [Xử lý lỗi](#loi) · [Dừng và mở lại](#dung) · [Giới hạn](#gh)
 
 <a id="bai"></a>
 ## Bài toán và kết quả
@@ -134,8 +134,8 @@ Dùng Python 3.11 trên máy chủ cho bootstrap, không cần venv hay Java cà
 Nếu lấy từ GitHub trên máy mới, mở PowerShell tại thư mục cha muốn lưu dự án.
 
 ~~~powershell
-git clone --branch main https://github.com/kOanhNe/Lakehouse-LaDe.git Lakehouse-LaDe-TLCN
-Set-Location .\Lakehouse-LaDe-TLCN
+git clone --branch main https://github.com/kOanhNe/Lakehouse-LaDe.git lakehouse-project
+Set-Location .\lakehouse-project
 ~~~
 
 Giải nén gói mã nguồn đã nhận hoặc mở bản Git TLCN. Mở PowerShell ngay tại thư mục chứa README này. Bật Docker Desktop. Nếu không thấy phiên bản máy chủ, chờ Docker chạy Linux containers. Nếu Windows mở Microsoft Store, lệnh `python` đang trỏ tới bí danh. Trên máy bảo vệ đã có uv, thay **từ đầu lệnh** `python` bằng `uv run --no-project --python 3.11 python` ở tất cả các lệnh chạy trên máy chủ. Ví dụ, `uv run --no-project --python 3.11 python scripts/bootstrap.py` đã được kiểm tra. Trên máy mới chưa có Python hoặc uv, cài Python 3.11 và thêm vào PATH trước khi mở lại PowerShell. Giữ nguyên lệnh Docker.
@@ -374,6 +374,7 @@ docker compose run --rm --no-deps --entrypoint python batch -m scripts.ml_verify
 
 Đối chiếu `metrics.csv` và `predictions.csv` trong F1–F4, q4 và q6. So cùng mã đơn, điều kiện chấm và seed. `ml_verify` tính lại từ dự báo và nguồn. Các lệnh đo và học là quy trình tái lập, thời gian trên máy khác có thể đổi. [Hướng dẫn kiểm chứng](docs/reproducibility.md) có các phép thử gián đoạn và phục hồi. **Chỉ thử lỗi, đổi con trỏ hoặc rollback trên kho thử riêng**.
 
+<a id="loi"></a>
 ## Xử lý lỗi thường gặp
 
 | Triệu chứng | Nguyên nhân cần kiểm | Cách xử lý an toàn |
