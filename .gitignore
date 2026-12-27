@@ -16,6 +16,9 @@ logs/
 *.tar.gz
 *.tgz
 *.tar
+*.zip
+*.docx
+*.pdf
 .DS_Store
 session_*.txt
 /reports/

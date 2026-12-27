@@ -1,0 +1,27 @@
+{
+  "sha256": "aa5bca7fdaa8c89d4ab50a2ed2b94fb09f608acc49fc1108a1a612e9c0f5a7ad",
+  "pandas": "2.3.3",
+  "bronze": 206431,
+  "silver": 206062,
+  "rejected": 369,
+  "Date_Dimension": {
+    "days": 189,
+    "cross_day": 2987,
+    "naive": {
+      "errors": 182,
+      "matches": 7,
+      "mae": 17.883597883597883,
+      "maximum": 33,
+      "worst": [
+        "2022-10-22"
+      ]
+    },
+    "closing": {
+      "errors": 0,
+      "matches": 189,
+      "mae": 0.0,
+      "maximum": 0,
+      "worst": []
+    }
+  }
+}

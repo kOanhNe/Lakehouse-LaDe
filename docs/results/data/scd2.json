@@ -1,0 +1,17 @@
+{
+  "sha256": "aa5bca7fdaa8c89d4ab50a2ed2b94fb09f608acc49fc1108a1a612e9c0f5a7ad",
+  "pandas": "2.3.3",
+  "bronze": 206431,
+  "silver": 206062,
+  "rejected": 369,
+  "SCD2": {
+    "couriers": 203,
+    "versions": 226,
+    "changes": 23,
+    "reassigned": 1981,
+    "order_vs_history": 171,
+    "tied_days": 9,
+    "alternative_versions": 214,
+    "changed_tie_orders": 26
+  }
+}

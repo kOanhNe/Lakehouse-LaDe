@@ -41,7 +41,7 @@ Các thời gian nguồn dạng `MM-dd HH:mm:ss` được ghép với năm 2022,
 | `eligible_duration`, `eligible_ml_distance` | cờ | Dòng có thời lượng hợp lệ. Cờ thứ hai yêu cầu thêm khoảng cách nhận và GPS nhận hợp lệ. Bộ ETA thực tế dựng từ Bronze và còn xét giờ ghi GPS |
 | `reject_reason` | chuỗi, chỉ Rejected | `invalid_timestamp` được ưu tiên, kế đến `non_positive_duration`. Mã dự phòng `duration_not_eligible` cho nhánh còn lại |
 
-[Đối soát CSV độc lập](../03_BENCHMARKS/semantics/summary.json) ghi nhận 206.431 dòng nguồn, 206.062 hợp lệ và 369 bị loại. Những con số này dùng kiểm tra hồi quy cho đúng tệp đã đăng ký. Chỉ tiêu tổng quát là kiểm tra khóa, phân hoạch, kiểu và ý nghĩa thời gian.
+[Đối soát CSV độc lập](../scripts/bench_semantics.py) ghi nhận 206.431 dòng nguồn, 206.062 hợp lệ và 369 bị loại. Những con số này dùng kiểm tra hồi quy cho đúng tệp đã đăng ký. Chỉ tiêu tổng quát là kiểm tra khóa, phân hoạch, kiểu và ý nghĩa thời gian.
 
 ## 3. Fact và năm chiều
 
@@ -57,7 +57,7 @@ Các thời gian nguồn dạng `MM-dd HH:mm:ss` được ghép với năm 2022,
 
 Hai khóa thay thế vùng và AOI là số thứ tự theo mã tăng dần trong snapshot. Khóa phiên bản nhân viên là `xxhash64(courier_id, effective_date)` và được kiểm tính duy nhất. Để đối chiếu nhiều snapshot cần dùng khóa nghiệp vụ, ngày hiệu lực cùng định danh phiên dữ liệu.
 
-**Quy tắc SCD Type 2.** Đếm đơn theo người, ngày nhận và vùng. Chọn vùng có nhiều đơn nhất, hòa thì chọn mã nhỏ hơn. Chỉ mở phiên bản khi vùng đổi. Phiên cuối có ngày kết thúc quy ước 9999-12-31. Khoảng không có đơn không tạo thay đổi mới. Vùng đại diện tổng hợp cả ngày chỉ dùng phân tích hồi cứu. [Thí nghiệm SCD2](../03_BENCHMARKS/SCD2/summary.json) phân biệt 1.981 đơn đổi nhóm khi áp vùng mới nhất cho quá khứ với 171 đơn có vùng giao khác vùng hoạt động suy ra tại ngày nhận.
+**Quy tắc SCD Type 2.** Đếm đơn theo người, ngày nhận và vùng. Chọn vùng có nhiều đơn nhất, hòa thì chọn mã nhỏ hơn. Chỉ mở phiên bản khi vùng đổi. Phiên cuối có ngày kết thúc quy ước 9999-12-31. Khoảng không có đơn không tạo thay đổi mới. Vùng đại diện tổng hợp cả ngày chỉ dùng phân tích hồi cứu. [Thí nghiệm SCD2](../scripts/bench_semantics.py) phân biệt 1.981 đơn đổi nhóm khi áp vùng mới nhất cho quá khứ với 171 đơn có vùng giao khác vùng hoạt động suy ra tại ngày nhận.
 
 ## 4. Mười bảng Gold
 
@@ -76,7 +76,7 @@ Nguồn định nghĩa nằm tại `src/lakehouse/gold.py`. Các bảng có trư
 | `agg_scd2` | Toàn bộ Fact | `couriers`, `versions`, `reassigned`, `order_vs_history` và `total_orders` |
 | `agg_sensitivity` | `cohort` bằng `all` hoặc `up_to_24h` | Số đơn, `mean_min`, `median_min`, `p90_min`, số vượt mốc và số qua ngày. Hai tập có chồng lấn, không cộng với nhau |
 
-`closing = opening + accepted − delivered`. Số cuối ngày D còn có thể kiểm trực tiếp bằng số đơn có ngày nhận ≤ D và ngày giao > D. Số đầu ngày đầu tiên bằng 0 trong phạm vi CSV. Tồn là số tại một thời điểm nên cộng tồn nhiều ngày sẽ đếm lặp đơn. [Đối chứng theo ngày](../03_BENCHMARKS/Date_Dimension/days.csv) và [độ nhạy ngưỡng](../03_BENCHMARKS/Threshold_Sensitivity/thresholds.csv) là đầu ra thí nghiệm riêng.
+`closing = opening + accepted − delivered`. Số cuối ngày D còn có thể kiểm trực tiếp bằng số đơn có ngày nhận ≤ D và ngày giao > D. Số đầu ngày đầu tiên bằng 0 trong phạm vi CSV. Tồn là số tại một thời điểm nên cộng tồn nhiều ngày sẽ đếm lặp đơn. [Đối chứng theo ngày](../scripts/bench_semantics.py) và [độ nhạy ngưỡng](../scripts/bench_semantics.py) là đầu ra thí nghiệm riêng.
 
 Khi truy ngược một nhóm, dùng `fact` trong cùng phiên và lọc đúng khóa. Ví dụ, nhóm ngày nhận và vùng cần lọc đồng thời `order_date`, `region_id` và nếu cần thêm `delivery_minutes > 485`. Các bảng tổng hợp không lưu danh sách mã đơn. Trung vị và P90 khi đổi phạm vi phải tính lại trên tập đơn tương ứng.
 

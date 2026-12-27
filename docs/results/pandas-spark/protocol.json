@@ -1,0 +1,24 @@
+{
+  "os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.36",
+  "python": "3.11.18",
+  "pandas": "2.3.3",
+  "cpu_logical": 8,
+  "memory_bytes": 7236911104,
+  "sha256": "aa5bca7fdaa8c89d4ab50a2ed2b94fb09f608acc49fc1108a1a612e9c0f5a7ad",
+  "source_bytes": 31532960,
+  "warmup_rep": 0,
+  "spark": "3.5.3",
+  "master": "local[2]",
+  "spark_start_s": 6.110391125000206,
+  "verified_reps": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "approx_p90": 485.0,
+  "n_fit": 169412,
+  "shuffle_partitions": "4"
+}
