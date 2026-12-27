@@ -6,14 +6,14 @@ Trần Thị Thanh Trang và Lê Huỳnh Kiều Oanh
 
 **Giảng viên hướng dẫn** TS. Phan Thị Thể
 
-Mã nguồn chính thức nằm trên nhánh `main` của [Lakehouse-LaDe](https://github.com/kOanhNe/Lakehouse-LaDe). Thư mục làm việc trên máy demo là `D:\Lakehouse-LaDe-TLCN`.
+Mã nguồn chính thức nằm trên nhánh `main` của [Lakehouse-LaDe](https://github.com/kOanhNe/Lakehouse-LaDe). 
 
 <a id="mo"></a>
 ## Mở hệ thống trong PowerShell
 
 ### A. Máy bảo vệ đã có dữ liệu
 
-Mở Docker Desktop, đợi Docker Engine chạy. Giữ nguyên `.env`, thư mục và volume đã dùng để công bố. Chạy trong PowerShell trên máy bảo vệ, trước khi chia sẻ màn hình.
+Mở Docker Desktop, đợi Docker Engine chạy. Giữ nguyên `.env`, thư mục và volume đã dùng để công bố.
 
 ~~~powershell
 Set-Location D:\Lakehouse-LaDe-TLCN
@@ -374,26 +374,6 @@ docker compose run --rm --no-deps --entrypoint python batch -m scripts.ml_verify
 
 Đối chiếu `metrics.csv` và `predictions.csv` trong F1–F4, q4 và q6. So cùng mã đơn, điều kiện chấm và seed. `ml_verify` tính lại từ dự báo và nguồn. Các lệnh đo và học là quy trình tái lập, thời gian trên máy khác có thể đổi. [Hướng dẫn kiểm chứng](docs/reproducibility.md) có các phép thử gián đoạn và phục hồi. **Chỉ thử lỗi, đổi con trỏ hoặc rollback trên kho thử riêng**.
 
-<a id="demo"></a>
-## Kịch bản demo 12 phút
-
-Chuẩn bị sẵn bốn tab đã đăng nhập, đóng cửa sổ chứa bí mật. Không build hoặc chạy batch khi đang trình bày.
-
-| Phút | Mở và thao tác | Điều cần chỉ ra |
-|---|---|---|
-| 0–1 | Tổng quan, chọn 13/09/2022 | Vì sao chênh 6 nhưng còn 18 đơn cần bàn giao |
-| 1–2 | Sơ đồ README, lần theo Bronze → Fact → Gold | Hai nhánh kiểm dữ liệu và học từ lịch sử nhận |
-| 2–3 | MinIO → yantai-tlcn → _manifest → latest.json, mở danh mục tương ứng | Một lượt có 24 bảng. Theo attempt đến thư mục Fact |
-| 3–4 | Prefect → Flows → LaDe-TLCN, chọn đúng ID | Tám tác vụ, mở Logs của validate và publish |
-| 4–5 | Chất lượng → so mã lượt và số dòng | 206.062 + 369 khớp 206.431 |
-| 5–6 | Truy vết → nhập 4128020, mở hai khối dữ liệu và chọn agg_region_daily | 558 phút, vùng 86, 16/09, thuộc 7 trong 107 đơn vượt ngưỡng |
-| 6–7 | Tổng quan → 13/09, đối chiếu notebook 01 | Đầu kỳ 12, nhận 971, giao 965, còn 18. Hai sự kiện dùng hai khóa |
-| 7–8 | Phân tích → Nhân viên, mở notebook 02 để tra vùng | 203 người, 226 phiên bản suy ra từ đơn |
-| 8–10 | Mô hình → đổi Xem chi tiết giữa rừng ngẫu nhiên và LightGBM | Cùng 12.504 nhãn. So mốc trung vị, hồi quy, rừng và cây tăng cường. MAE và RMSE ưu tiên khác nhau |
-| 10–11 | Dự đoán → 4128020 → Chạy dự đoán → Hiện thời lượng thực và sai số | So kết quả tính lại với dự báo lưu và nhãn thật |
-| 11–12 | Phân tích → Trên 24 giờ, trở lại Mô hình | Giải thích đuôi dài, ACC@30 và giới hạn đánh giá hồi cứu |
-
-<a id="loi"></a>
 ## Xử lý lỗi thường gặp
 
 | Triệu chứng | Nguyên nhân cần kiểm | Cách xử lý an toàn |
