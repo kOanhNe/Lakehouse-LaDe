@@ -75,7 +75,10 @@ def test_streamlit_pages(monkeypatch):
     for page in ("Tổng quan", "Phân tích", "Chất lượng", "Truy vết", "Mô hình", "Dự đoán"):
         # Segment controls lack a portable interaction API across Streamlit releases.
         def choose(label, options, **kwargs):
-            assert page in options
+            assert list(options) == ["Tổng quan", "Phân tích", "Dự đoán", "Mô hình"]
+            if page not in options:
+                st.session_state.tool = page
+                return None
             return page
         monkeypatch.setattr(st, "segmented_control", choose)
         view = AppTest.from_file(str(app), default_timeout=180).run()
@@ -83,13 +86,33 @@ def test_streamlit_pages(monkeypatch):
         assert view.subheader, page
         print("Rendered", page)
         if page == "Dự đoán":
-            assert not view.checkbox
-            view.button[0].click().run()
-            assert not view.exception and not view.error and len(view.metric) >= 2
-            view.checkbox[0].check().run()
+            def press(name):
+                next(button for button in view.button if button.label == name).click().run()
+                assert not view.exception and not view.error
+
+            assert len(view.metric) == 5
+            assert any("09:47 · 13/09" in obj.value for obj in view.markdown)
+            assert not any("Giao thực tế lúc" in obj.value for obj in view.markdown)
+            press("Chạy lại mô hình")
+            assert view.success
+            press("Đối chiếu kết quả thực tế")
             assert any("Sai số tuyệt đối" in obj.value for obj in view.markdown)
+            view.text_input[0].set_value("4128020").run()
+            assert not view.success and not any("Giao thực tế lúc" in obj.value for obj in view.markdown)
+            press("Chạy lại mô hình")
+            press("Đối chiếu kết quả thực tế")
+            assert any("416,91" in obj.value for obj in view.markdown)
+            press("Xem dự đoán đã lưu")
+            assert not view.success and not any("Giao thực tế lúc" in obj.value for obj in view.markdown)
+            view.text_input[0].set_value("2053494").run()
+            assert view.warning and not view.error
+            assert not any("Đối chiếu kết quả thực tế" == btn.label for btn in view.button)
             view.text_input[0].set_value("unknown-order").run()
             assert view.warning and not view.metric
+        elif page == "Mô hình":
+            for axis in ("Giờ nhận", "Đơn chờ", "Thời lượng thật", "Ngày giao"):
+                view.selectbox[0].set_value(axis).run()
+                assert not view.error and not view.exception, axis
         elif page == "Phân tích":
             for angle in ("Giờ nhận", "Trên 24 giờ", "Nhân viên"):
                 view.radio[0].set_value(angle).run()

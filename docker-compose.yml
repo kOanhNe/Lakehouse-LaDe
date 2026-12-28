@@ -89,6 +89,7 @@ services:
       - ./src/eta:/work/src/eta:ro
       - ./src/lakehouse:/work/src/lakehouse:ro
       - ./config:/work/config:ro
+      - ./docs/results/eta/v3-ablation.csv:/work/docs/results/eta/v3-ablation.csv:ro
   lab:
     image: yantai-tlcn:1
     profiles: [tools]

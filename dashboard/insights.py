@@ -94,3 +94,35 @@ def same_cohort(metrics, predictions, experiment_id):
             raise ValueError("Different evaluation cohorts")
         cohort = labels
     return rows
+
+
+def number(value, decimals=0):
+    if pd.isna(value):
+        return "—"
+    return f"{float(value):,.{decimals}f}".translate(str.maketrans(",.", ".,"))
+
+
+def clock(start, minutes):
+    """Round the displayed local time only, including any change of date."""
+    at = pd.Timestamp(start) + pd.Timedelta(minutes=float(minutes))
+    return at.round("min").strftime("%H:%M · %d/%m")
+
+
+def paired_errors(rows, state):
+    """Join by order, never by row position. Call after same_cohort."""
+    q = rows.loc[rows.configuration.eq("quantile")].set_index("order_id", verify_integrity=True)
+    baseline = rows.loc[rows.configuration.eq("median")].set_index("order_id", verify_integrity=True)
+    features = state.set_index("order_id", verify_integrity=True).loc[q.index]
+    received = pd.to_datetime(q.accept_ts)
+    if not received.eq(pd.to_datetime(features.query_ts)).all():
+        raise ValueError("Different acceptance times")
+    delivered = received + pd.to_timedelta(q.actual_minutes, unit="m")
+    return pd.DataFrame({
+        "median": (baseline.predicted_minutes - q.actual_minutes).abs(),
+        "quantile": (q.predicted_minutes - q.actual_minutes).abs(),
+        "actual": q.actual_minutes,
+        "overnight": received.dt.date.ne(delivered.dt.date),
+        "region": features.candidate_region_id,
+        "hour": received.dt.hour,
+        "pending": features.pending_order_count,
+    })

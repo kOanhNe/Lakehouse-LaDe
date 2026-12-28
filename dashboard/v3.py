@@ -4,37 +4,38 @@ import plotly.express as px
 import streamlit as st
 from dashboard import insights, eta_delta as eta_ui
 from dashboard import delta_reader as dr
+from dashboard.insights import number
 
 TEAL = "#007c78"
 ORANGE = "#c45224"
 BLUE = "#3c6395"
-st.set_page_config(page_title="Yên Đài · Giao hàng chặng cuối", layout="wide")
-st.markdown("""<style>
-.block-container {max-width:1220px;padding:3.6rem 2.2rem 3rem}
-.brand{color:#007469;font-size:.85rem;letter-spacing:.1em;font-weight:750;margin-bottom:.3rem}
-[data-testid="stVerticalBlock"]{gap:.75rem}
-[data-testid="stMetric"]{min-width:0}
+STYLE = """<style>
+.block-container {max-width:1240px;padding:2.9rem 2rem 3rem}
+.brand {color:#08776e;font-size:.85rem;letter-spacing:.1em;font-weight:750}
+[data-testid="stVerticalBlock"]{gap:.58rem}
+[data-testid="stMetric"]{min-width:0;border-top:3px solid #16867e;padding:8px 2px 2px}
+[data-testid="stMetricValue"]{font-weight:650;font-size:clamp(1.25rem,2vw,1.8rem)}
+[data-testid="stMetricLabel"] p{font-size:.98rem}
+[data-testid="stCaptionContainer"] p{font-size:.94rem!important;opacity:1!important;color:var(--text-color)!important}
 [data-testid="stBaseButton-primary"]{background:#006c65;border-color:#006c65}
-@media(max-width:720px){.block-container{padding:3.5rem 1rem}}
-[data-testid="stMetricValue"] {font-weight:600;font-size:1.85rem}
-[data-testid="stMetricLabel"] p {font-size:1rem}
-[data-testid="stMetric"] {border-top:3px solid #16867e;padding:12px 4px}
-[data-testid="stCaptionContainer"]{opacity:1!important}
-[data-testid="stCaptionContainer"] p{font-size:1rem!important;color:var(--text-color)!important;opacity:1!important}
-[data-testid="stTableStyledTable"] :is(th,td) p{font-size:1.1rem!important}
-[data-testid="stTableStyledTable"] th p{font-weight:600}
-[data-testid="stBaseButton-segmented_controlActive"]{background:#d9f1ed!important;color:#005b53!important;border-color:#007469!important}
-[data-testid="stBaseButton-primary"]:hover,[data-testid="stBaseButton-primary"]:focus{background:#005950!important;border-color:#005950!important}
-[data-testid="stBaseButton-primary"]:focus-visible{outline:3px solid #93c5fd}
-[data-testid="stBaseButton-segmented_control"] p,[data-testid="stBaseButton-segmented_controlActive"] p{font-size:1rem;font-weight:600}
-[data-testid="stMetric"]{padding:6px 4px}
+[data-testid="stBaseButton-primary"]:hover{background:#005950;border-color:#005950}
+[data-testid="stButtonGroup"] button {min-height:2.7rem;font-weight:600}
+[data-testid="stButtonGroup"] button[kind="segmented_controlActive"] {background:#e2f4ef;color:#005b53;border-color:#007469}
 [data-testid="stVerticalBlock"] h3{padding-top:.4rem}
-</style>""", unsafe_allow_html=True)
-
-def number(value, decimals=0):
-    if pd.isna(value):
-        return "—"
-    return f"{float(value):,.{decimals}f}".translate(str.maketrans(",.", ".,"))
+.eta-lane{display:grid;grid-template-columns:9rem 1fr 8rem;align-items:center;gap:1rem;padding:.36rem 0}
+.eta-lane strong{text-align:right;font-variant-numeric:tabular-nums}
+.eta-track{height:7px;background:#dce5ec;border-radius:9px}
+.eta-track div{height:100%;border-radius:9px;position:relative}
+.eta-track div:after{content:"";position:absolute;right:-5px;top:-3px;width:13px;height:13px;background:currentColor;border-radius:50%}
+.eta-title{font-weight:700;font-size:1rem}
+.eta-clock{font-size:1.7rem;letter-spacing:-.02em;font-weight:680;margin:.18rem 0}
+@media(max-width:780px){
+.block-container{padding:3.5rem 1rem}
+.eta-lane{grid-template-columns:6.8rem 1fr 6.4rem;gap:.6rem;font-size:.83rem}
+[data-testid="stButtonGroup"] [role=group]{flex-wrap:wrap}
+[data-testid="stButtonGroup"] button{flex:1 0 48%;white-space:normal}
+}
+</style>"""
 
 
 def plot(fig, height=310):
@@ -64,16 +65,15 @@ def overview(tables, total):
     daily = tables["agg_daily_balance"].sort_values("date_key")
     st.subheader("Cân đối đơn theo ngày")
     choices = pd.to_datetime(daily.full_date).dt.date.to_list()
-    reference = choices[int(daily.closing.to_numpy().argmax())]
+    reference = pd.Timestamp("2022-09-13").date()
     day = st.selectbox("Ngày quan sát tại Yên Đài", choices, format_func=lambda x: x.strftime("%d/%m/%Y"),
                        index=choices.index(reference) if reference in choices else 0, width=260)
     row = daily.iloc[choices.index(day)]
     cards([("Chờ đầu ngày", number(row.opening)), ("Nhận trong ngày", number(row.accepted)),
            ("Giao trong ngày", number(row.delivered)), ("Chờ cuối ngày", number(row.closing))])
     st.write(f"**{number(row.opening)} + {number(row.accepted)} − {number(row.delivered)} "
-             f"= {number(row.closing)} đơn.** Số giao tính cả đơn nhận từ những ngày trước.")
-    st.caption("Dựng lại từ các đơn có thời lượng dương. Dữ liệu thiếu sự kiện hủy và có thể thiếu đơn chưa ghi nhận giao.")
-    st.caption("Bốn số trên theo ngày chọn. Tồn là số đơn còn chờ tại mốc, không cộng tồn nhiều ngày thành số đơn duy nhất. Biểu đồ dưới dùng toàn kỳ.")
+             f"= {number(row.closing)} đơn.** Số giao bao gồm cả đơn đã nhận từ các ngày trước.")
+    st.caption("Bốn số trên tính theo ngày đã chọn. Hai biểu đồ dưới đây tổng hợp toàn kỳ.")
     left, right = st.columns([3, 2])
     with left:
         st.subheader("Số đơn theo tuần nhận")
@@ -91,6 +91,7 @@ def overview(tables, total):
              .update_yaxes(autorange="reversed", type="category", title="Phút"))
         top = dist.loc[dist.total_orders.idxmax()]
         st.caption(f"Nhóm {labels[int(top.bucket)-1]} phút có nhiều đơn nhất ({number(top.total_orders)}). Mở ở cận dưới, đóng ở cận trên.")
+    st.caption("Chỉ tính đơn có thời lượng dương. Dữ liệu có thể thiếu đơn hủy hoặc chưa giao. Không cộng số dư của nhiều ngày.")
     st.caption(f"Trung vị {number(total.median_delivery_minutes)} phút · P90 toàn kỳ "
                f"{number(total.p90_delivery_minutes)} phút · {number(total.couriers)} nhân viên giao hàng.")
 
@@ -285,15 +286,37 @@ def cached(digest, name, entry):
     return dr.load(dr.client(), entry)
 
 
+NAV = {
+    "Tổng quan": "01  Tổng quan giao hàng",
+    "Phân tích": "02  Phân tích vận hành",
+    "Dự đoán": "03  Dự đoán giao hàng",
+    "Mô hình": "04  Đánh giá mô hình",
+}
+
+
+def open_tool(name):
+    st.session_state.section = None
+    st.session_state.tool = name
+
+
+def navigation():
+    brand, quality_link, trace_link = st.columns([6, 1.3, 1.2], vertical_alignment="center")
+    brand.markdown('<div class="brand">LADE &nbsp; / &nbsp; YÊN ĐÀI &nbsp; · &nbsp; GIAO HÀNG CHẶNG CUỐI</div>',
+                   unsafe_allow_html=True)
+    for col, name in [(quality_link, "Chất lượng"), (trace_link, "Truy vết")]:
+        col.button(name, on_click=open_tool, args=(name,), width="stretch", type="tertiary")
+    st.session_state.setdefault("section", "Tổng quan")
+    page = st.segmented_control("Chức năng", list(NAV), key="section", format_func=NAV.get,
+                                width="stretch", label_visibility="collapsed")
+    return page or st.session_state.get("tool", "Tổng quan")
+
+
 def main():
-    st.markdown('<div class="brand">LADE &nbsp; / &nbsp; YÊN ĐÀI &nbsp; · &nbsp; GIAO HÀNG CHẶNG CUỐI</div>',
-                unsafe_allow_html=True)
-    pages = ["Tổng quan", "Phân tích", "Chất lượng", "Truy vết", "Mô hình", "Dự đoán"]
-    page = st.segmented_control("Chức năng", pages, default=pages[0], width="stretch",
-                                label_visibility="collapsed") or pages[0]
+    st.set_page_config(page_title="Yên Đài · Giao hàng chặng cuối", layout="wide")
+    st.markdown(STYLE, unsafe_allow_html=True)
+    page = navigation()
     try:
         m, digest = dr.discover(dr.client())
-        st.caption(f"MinIO · Delta Lake · {m['status']} · {m['run_id']} · {m['ended_at']}")
 
         def frame(name):
             entry = m["tables"][name]
@@ -301,15 +324,15 @@ def main():
                 return dr.load(dr.client(), entry)
             return cached(digest, name, entry)
 
-        if page in pages[:2]:
+        if page in ("Tổng quan", "Phân tích"):
             tables = {key: frame(key) for key in dr.AGG}
             total = tables["agg_overview"].iloc[0]
             daily = tables["agg_daily_balance"]
-            st.caption(f"Toàn kỳ {daily.full_date.min():%d/%m/%Y} – {daily.full_date.max():%d/%m/%Y} · "
+            st.caption(f"Yên Đài · {daily.full_date.min():%d/%m/%Y} – {daily.full_date.max():%d/%m/%Y} · "
                        f"{number(total.total_orders)} đơn hợp lệ · {number(total.regions)} vùng giao")
             st.write(f"**{number(total.over_threshold)} đơn ({number(total.late_rate * 100, 2)}%)** vượt "
-                     f"**{number(m['threshold'])} phút**. Dữ liệu thiếu hạn giao để kết luận vi phạm SLA.")
-            if page == pages[0]:
+                     f"**{number(m['threshold'])} phút**. Không có giờ hẹn để đánh giá giao đúng hạn.")
+            if page == "Tổng quan":
                 overview(tables, total)
             else:
                 options = {"Vùng giao": areas, "Giờ nhận": hours, "Trên 24 giờ": sensitivity, "Nhân viên": couriers}
@@ -318,6 +341,8 @@ def main():
         else:
             {"Chất lượng": quality, "Truy vết": lineage, "Mô hình": eta_ui.evaluation,
              "Dự đoán": eta_ui.predict}[page](m, frame)
+        st.divider()
+        st.caption(f"MinIO · Delta Lake · {m['status']} · Lượt {m['run_id']} · {m['ended_at']}")
     except Exception as exc:
         if getattr(exc, "response", {}).get("Error", {}).get("Code") == "NoSuchKey":
             st.info("Chưa đọc được bản công bố. Nếu đây là máy mới, hãy chạy batch và đợi PUBLISHED rồi tải lại trang.")

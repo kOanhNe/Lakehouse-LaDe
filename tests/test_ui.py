@@ -3,7 +3,7 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from dashboard.insights import group_members, same_cohort, trace_order, weekly_activity
+from dashboard.insights import clock, group_members, paired_errors, same_cohort, trace_order, weekly_activity
 from scripts import bench_semantics as ref
 
 
@@ -50,3 +50,20 @@ def test_scd2_and_two_date_control(tmp_path):
     days = ref.dates(clean, tmp_path)
     assert days["naive"]["errors"] == 1 and days["closing"]["errors"] == 0
     assert ref.grouped(clean, "region_id", 60).over.sum() == 1
+
+
+def test_delivery_clock_and_error_groups_use_order_keys():
+    start = pd.Timestamp("2022-09-13 23:50:00")
+    assert clock(start, 20.2) == "00:10 · 14/09"
+    assert clock(start, 1453) == "00:03 · 15/09"
+    state = pd.DataFrame(dict(order_id=["a", "b"], query_ts=start,
+                              candidate_region_id=[111, 146], pending_order_count=[0, 3]))
+    rows = pd.DataFrame(dict(configuration=["median", "median", "quantile", "quantile"],
+                             order_id=["a", "b", "b", "a"], accept_ts=start,
+                             predicted_minutes=[50, 70, 7, 20], actual_minutes=[20, 5, 5, 20]))
+    errors = paired_errors(rows, state)
+    assert errors.loc["a", "overnight"] and not errors.loc["b", "overnight"]
+    assert errors.loc["a", "median"] == 30 and errors.loc["b", "quantile"] == 2
+    assert errors.loc["b", "region"] == 146
+    with pytest.raises(ValueError, match="acceptance times"):
+        paired_errors(rows, state.assign(query_ts=start + pd.Timedelta(minutes=1)))

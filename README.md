@@ -212,16 +212,16 @@ Nếu đã tùy chỉnh `MINIO_PORT`, `UI_PORT`, `LAB_PORT` hoặc `PREFECT_PORT
 <a id="ui"></a>
 ## Sử dụng Dashboard
 
-Chọn **Chức năng** ở đầu trang. Xem mã lượt hiển thị trước khi đối chiếu. Dùng các ví dụ dưới đây với CSV đã đăng ký.
+Bốn mục chính ở đầu trang đưa bạn từ tổng quan đến đánh giá mô hình. Hai nút **Chất lượng** và **Truy vết** ở góc trên bên phải dùng để kiểm tra dữ liệu. Xem mã lượt ở cuối trang hoặc trong **Chất lượng**. Các ví dụ dùng CSV đã đăng ký.
 
 | Trang | Thao tác | Nguồn và kết quả cần đọc |
 |---|---|---|
-| Tổng quan | Chọn ngày quan sát 13/09/2022 | `agg_overview`, `agg_daily_balance`. Kiểm 12 + 971 − 965 = 18. Đọc số dư theo ngày, tránh cộng các số tồn |
-| Phân tích | Chọn **Vùng giao**, so 111 và 146. Sang **Giờ nhận**, chọn toàn thành phố hoặc vùng. Xem **Trên 24 giờ**, rồi **Nhân viên** | Gold theo vùng, giờ, độ nhạy và SCD2. So chiều cao cột theo đúng đơn vị. Vùng 111 có nhiều đơn vượt ngưỡng nhất, tỷ lệ cao nhất thuộc vùng 146. Có 2.650 đơn dài hơn 24 giờ |
+| 01 Tổng quan giao hàng | Chọn ngày quan sát 13/09/2022 | `agg_overview`, `agg_daily_balance`. Kiểm 12 + 971 − 965 = 18. Đọc số dư theo ngày, tránh cộng các số tồn |
+| 02 Phân tích vận hành | Chọn **Vùng giao**, so 111 và 146. Sang **Giờ nhận**, chọn toàn thành phố hoặc vùng. Xem **Trên 24 giờ**, rồi **Nhân viên** | Gold theo vùng, giờ, độ nhạy và SCD2. So chiều cao cột theo đúng đơn vị. Vùng 111 có nhiều đơn vượt ngưỡng nhất, tỷ lệ cao nhất thuộc vùng 146. Có 2.650 đơn dài hơn 24 giờ |
+| 03 Dự đoán giao hàng | Xem đơn mặc định `1213589`, chọn **Chạy lại mô hình** rồi **Đối chiếu kết quả thực tế**. Thử `4128020` từ **Chọn tình huống minh họa** | Hai giờ giao dự kiến tính từ cùng giờ nhận. Đơn 4128020 có dự báo LightGBM 141,09 phút so với 558 phút thực tế. Tính lại đối chiếu cả hai phương pháp và hai cận với Delta. Khi đổi đơn, giờ giao thực tế được ẩn |
+| 04 Đánh giá mô hình | So sai số và tỷ lệ lệch tối đa 30 phút. Xem nhóm đơn qua ngày, đổi vùng hoặc giờ, rồi mở **Chi tiết mô hình** | Dữ liệu từ `metrics`, `predictions`, `state` và `importance`. Biểu đồ 4/6/21 biến dùng [thí nghiệm F3 đã lưu](docs/results/eta/v3-ablation.csv), chỉ hiển thị khi kết quả 21 biến khớp lượt đang xem |
 | Chất lượng | Đọc Prefect, Run, Attempt và SHA-256. Kiểm số dòng, lý do loại | Manifest, Rejected và kết quả kiểm tra. 369 dòng bằng 0. Thiếu GPS vẫn có thể có thời lượng hợp lệ |
 | Truy vết | Chọn **Từ mã đơn**, nhập `4128020`, nhấn Enter. Chọn nhóm `agg_region_daily`. Thử chiều ngược **Từ vùng và ngày nhận** → 86 → 16/09/2022 | Bronze → Silver → Fact và các chiều → Gold. Đơn này kéo dài 558 phút. Nhóm có 107 đơn, 7 vượt 485 phút. Gold lưu tổng, danh sách thành viên lấy từ Fact |
-| Mô hình | Mở **Phiên bản mô hình và cửa sổ thời gian**, chọn **Xem chi tiết** để đổi cấu hình | `metrics`, `importance` và manifest. So MAE, RMSE cùng đơn vị phút, ACC theo phần trăm. Độ quan trọng không chứng minh quan hệ nhân quả |
-| Dự đoán | Nhập `4128020`, giữ cấu hình thắng, bấm **Chạy dự đoán**, sau đó bật **Hiện thời lượng thực và sai số** | Trạng thái lúc nhận, mô hình và `predictions`. Ở lượt minh họa, dự báo khoảng 141,09 phút so với 558 phút. Đây là ví dụ sai số lớn. Mã ngoài F3 có thể không có trạng thái |
 
 <a id="dl"></a>
 ## Dữ liệu và 24 bảng Delta
